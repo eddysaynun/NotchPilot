@@ -6,7 +6,7 @@ macOS 14+ 的原生 SwiftUI / AppKit 刘海面板。通过本地日志监控多�
 
 ## 安装与更新
 
-Apple 芯片 Mac 可从 [GitHub Releases](https://github.com/eddysaynun/NotchPilot/releases/latest) 下载 DMG 和 SHA-256 文件。请按发布说明校验下载内容，将应用拖到 `~/Applications` 后启动。当前发布包使用 ad hoc 签名，未经 Developer ID 签名和 Apple 公证，macOS 可能限制首次启动。
+Apple 芯片 Mac 可从 [GitHub Releases](https://github.com/eddysaynun/NotchPilot/releases/latest) 下载 DMG 和 SHA-256 文件。按发布说明完成校验后，打开 DMG，将 NotchPilot.app 拖到窗口中的「应用程序」文件夹。复制完成后，推出磁盘映像，从「应用程序」中打开 NotchPilot。
 
 也可以从源码安装。需要 macOS 14+ 和带 Swift 6 的 Xcode 或 Command Line Tools。首次构建会通过 SwiftPM 下载锁定版本的 Sparkle。
 

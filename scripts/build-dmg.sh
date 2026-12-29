@@ -47,16 +47,13 @@ if [[ "$mode" == "--notarize" ]]; then
     spctl --assess --type execute --verbose "$app"
 fi
 codesign --verify --deep --strict "$app"
+ln -s /Applications "$stage/image/Applications"
+cp scripts/dmg-layout.DS_Store "$stage/image/.DS_Store"
 cat > "$stage/image/安装说明.txt" <<'TXT'
-安装前请先退出 NotchPilot。首次安装请将 NotchPilot.app 拖至个人应用程序目录 ~/Applications。
-升级时请替换原位置的应用，以保持 Claude Code 状态栏和审批命令的路径不变。
-请勿从磁盘映像直接启动应用。安装后推出磁盘映像。
+1. 将 NotchPilot.app 拖到本窗口的「应用程序」（Applications）文件夹。
+2. 复制完成后，推出 NotchPilot 磁盘映像。
+3. 从「应用程序」中打开 NotchPilot。
 TXT
-if [[ "$mode" == "--sparkle" ]]; then
-    echo "此版本未经 Developer ID 签名和 Apple 公证。后续可在「偏好设置 → 关于」开启自动更新。" >> "$stage/image/安装说明.txt"
-elif [[ -n "$suffix" ]]; then
-    echo "此构建仅供本机测试，未经 Apple 公证。" >> "$stage/image/安装说明.txt"
-fi
 dmg="$stage/$name.dmg"
 hdiutil create -quiet -volname "NotchPilot $version" -srcfolder "$stage/image" -fs HFS+ -format UDZO "$dmg"
 if [[ "$mode" == "--notarize" ]]; then

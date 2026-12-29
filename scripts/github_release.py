@@ -226,13 +226,9 @@ def main():
     print(f"{tag} ({build}) SHA-256 {expected}", flush=True)
     changes = ROOT / f"docs/releases/{version}.md"
     template = (ROOT / ".github/release-notes.md").read_text()
-    zh = "应用使用 ad hoc 签名，未经 Developer ID 签名和 Apple 公证。首次安装可能遇到 macOS 安全提示。"
-    en = "Ad hoc signed, without Developer ID or Apple notarization. macOS may block initial launch."
     notes = OUT / "notes.md"
     notes.write_text(
         template.replace("{{version}}", version)
-        .replace("{{signing_zh}}", zh)
-        .replace("{{signing_en}}", en)
         .replace("{{build}}", build)
         .replace("{{minimum}}", info["LSMinimumSystemVersion"])
         .replace("{{changes}}", changes.read_text().strip())
@@ -243,7 +239,7 @@ def main():
         verify_key(info, key, require_new_build=mode != "verify")
         if mode == "publish":
             summary = changes.read_text().split("## English")[0].strip().splitlines()[1:]
-            sign_release(info, dmg, "\n".join(summary).strip() + "\n\n" + zh, key)
+            sign_release(info, dmg, "\n".join(summary).strip(), key)
             print("Signed and verified the release DMG and appcast.")
         else:
             print("Signing key verified against the current update feed.")
