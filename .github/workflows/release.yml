@@ -1,19 +1,82 @@
 name: Release
+run-name: Release · ${{ inputs.mode }} · ${{ github.sha }}
 on:
   workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: 可选，限制为指定的 main 提交
+        type: string
+        required: false
+      mode:
+        description: 验证、创建草稿或发布
+        type: choice
+        options: [verify, draft, publish]
+        default: verify
+        required: true
+
+concurrency:
+  group: notchpilot-release
+  cancel-in-progress: false
 
 permissions:
+  actions: read
   contents: read
+
 jobs:
-  verify:
+  gate:
     if: github.repository == 'eddysaynun/NotchPilot' && github.ref == 'refs/heads/main'
-    runs-on: macos-26
-    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    outputs:
+      run: ${{ steps.ci.outputs.run }}
+      attempt: ${{ steps.ci.outputs.attempt }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build, verify the DMG and test Sparkle with a temporary key
-        run: make github-dmg
-      - name: Preview release notes
-        run: cat dist/notes.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Require successful push CI for this exact main commit
+        id: ci
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B scripts/github_release.py gate
+
+  release:
+    needs: gate
+    environment: release
+    runs-on: macos-26
+    timeout-minutes: 25
+    permissions:
+      actions: read
+      contents: write
+    env:
+      CI_RUN: ${{ needs.gate.outputs.run }}
+      CI_ATTEMPT: ${{ needs.gate.outputs.attempt }}
+      RELEASE_MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.gate.outputs.run }}
+          name: NotchPilot-${{ github.sha }}-${{ needs.gate.outputs.attempt }}
+          digest-mismatch: error
+          path: dist
+      - name: Check DMG, source commit and release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          swift package resolve --force-resolved-versions
+          python3 -B scripts/github_release.py prepare
+          cat dist/notes.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify Sparkle key and sign only for publication
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: python3 -B scripts/github_release.py sign
+      - name: Create draft or publish and verify downloads
+        if: inputs.mode != 'verify'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B scripts/github_release.py deliver

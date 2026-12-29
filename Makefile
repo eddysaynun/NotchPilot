@@ -1,4 +1,4 @@
-.PHONY: build install test dmg release-dmg release update test-updates github-dmg publish
+.PHONY: build install test dmg release-check release update test-updates publish
 
 build:
 	./scripts/build.sh
@@ -7,6 +7,7 @@ install: test
 	./scripts/build.sh --install
 
 test:
+	python3 -B -m unittest discover -s Tests/Release
 	swift build -c release --product PilotChecks
 	codesign --force --sign - .build/release/PilotChecks
 	.build/release/PilotChecks
@@ -14,24 +15,17 @@ test:
 dmg: test
 	./scripts/build-dmg.sh
 
-github-dmg: test
-	./scripts/build-dmg.sh --sparkle
-	python3 -B scripts/test-updates.py --release
-	python3 -B scripts/github_release.py
-
-release-dmg: test
-	./scripts/build-dmg.sh --notarize
-	python3 -B scripts/test-updates.py --release
-	python3 -B scripts/github_release.py --notarized --sign
-
 test-updates: dmg
 	python3 -B scripts/test-updates.py
 
-release:
-	./scripts/release.sh
+release-check:
+	./scripts/release.sh verify
 
-publish: github-dmg
-	python3 -B scripts/github_release.py --publish
+release:
+	./scripts/release.sh draft
+
+publish:
+	./scripts/release.sh publish
 
 update:
 	./scripts/update.sh

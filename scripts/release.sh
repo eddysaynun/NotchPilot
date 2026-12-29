@@ -1,15 +1,18 @@
 #!/bin/bash
-# Prepare a GitHub draft without assets. Publishing is a separate explicit action.
+# Local launchers only dispatch the cloud workflow. No build or signing runs here.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+mode="${1:-verify}"
+case "$mode" in
+    verify|draft|publish) ;;
+    *) echo "Usage: $0 [verify|draft|publish]" >&2; exit 2 ;;
+esac
 repo=eddysaynun/NotchPilot
-version=$(plutil -extract CFBundleShortVersionString raw Info.plist)
-tag="v$version"
-commit=$(git rev-parse HEAD)
-notes="docs/releases/$version.md"
-[[ -s "$notes" ]] || { echo "Missing $notes" >&2; exit 1; }
-[[ "$(git branch --show-current)" == main && -z "$(git status --porcelain)" ]] || { echo "Use a clean main branch." >&2; exit 1; }
-[[ "$(gh api "repos/$repo/commits/main" --jq .sha)" == "$commit" ]] || { echo "Push main before releasing." >&2; exit 1; }
-[[ -z "$(git ls-remote --tags origin "refs/tags/$tag")" ]] || { echo "Release tag already exists." >&2; exit 1; }
-gh release create "$tag" --repo "$repo" --draft --target "$commit" \
-   --title "NotchPilot $version" --notes-file "$notes"
+[[ "$(git branch --show-current)" == main && -z "$(git status --porcelain)" ]] || {
+    echo "Use a clean main checkout." >&2; exit 1;
+}
+sha=$(git rev-parse HEAD)
+[[ "$(gh api "repos/$repo/commits/main" --jq .sha)" == "$sha" ]] || {
+    echo "Sync main before dispatching." >&2; exit 1;
+}
+gh workflow run release.yml --repo "$repo" --ref main -f "mode=$mode" -f "expected_sha=$sha"

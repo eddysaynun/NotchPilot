@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Prepare a signed Sparkle appcast locally. Never upload or change the live feed."""
+"""Verify release artifacts and sign Sparkle feeds without publishing them."""
 
+import os
 import plistlib
 import subprocess
 import tempfile
@@ -10,13 +11,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / ".build/artifacts/sparkle/Sparkle/bin"
 NAMESPACE = "http://www.andymatuschak.org/xml-namespaces/sparkle"
-ACCOUNT = "com.heyedwardchen.NotchPilot.sparkle"
 
 
-def sign_feed(info, package, url, output, key_args, notes):
+def sign_feed(info, package, url, output, key_args, notes, *, key=None):
     signer = [TOOLS / "sign_update", *key_args]
-    signature = subprocess.check_output([*signer, "-p", package], text=True).strip()
-    subprocess.run([*signer, "--verify", package, signature], check=True)
+    signature = subprocess.check_output([*signer, "-p", package], input=key).decode().strip()
+    subprocess.run([*signer, "--verify", package, signature], input=key, check=True)
     rss = ET.Element("rss", version="2.0", attrib={"xmlns:sparkle": NAMESPACE})
     channel = ET.SubElement(rss, "channel")
     ET.SubElement(channel, "title").text = "NotchPilot"
@@ -42,21 +42,16 @@ def sign_feed(info, package, url, output, key_args, notes):
         },
     )
     ET.ElementTree(rss).write(output, encoding="utf-8", xml_declaration=True)
-    subprocess.run([*signer, output], check=True)
-    subprocess.run([*signer, "--verify", output], check=True)
+    subprocess.run([*signer, output], input=key, check=True)
+    subprocess.run([*signer, "--verify", output], input=key, check=True)
     return signature
 
 
-def sign_release(info, package, notes, notarized=False):
+def verify_package(info, package):
     version = info["CFBundleShortVersionString"]
-    output = ROOT / "dist/appcast.xml"
     if package.name != f"NotchPilot-{version}-arm64.dmg":
         raise SystemExit("Unexpected release filename")
     subprocess.run(["hdiutil", "verify", "-quiet", package], check=True)
-    if notarized:
-        subprocess.run(["xcrun", "stapler", "validate", package], check=True)
-        subprocess.run(["spctl", "--assess", "--type", "open", "--context",
-                    "context:primary-signature", package], check=True)
     with tempfile.TemporaryDirectory() as directory:
         volume = Path(directory) / "volume"
         volume.mkdir()
@@ -68,27 +63,39 @@ def sign_release(info, package, notes, notarized=False):
                 raise SystemExit("Packaged metadata differs from Info.plist")
             subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
             subprocess.run(["lipo", app / "Contents/MacOS/NotchPilot", "-verify_arch", "arm64"], check=True)
-            if notarized:
-                subprocess.run(["xcrun", "stapler", "validate", app], check=True)
-                subprocess.run(["spctl", "--assess", "--type", "execute", app], check=True)
         finally:
             subprocess.run(["hdiutil", "detach", volume], check=True)
-    key_args = ["--account", ACCOUNT]
-    public_key = subprocess.check_output(
-        [TOOLS / "generate_keys", *key_args, "-p"], text=True
-    ).strip()
-    if public_key != info["SUPublicEDKey"]:
-        raise SystemExit(
-            "Signing key does not match the public key embedded in NotchPilot"
-        )
-    url = f"https://github.com/eddysaynun/NotchPilot/releases/download/v{version}/{package.name}"
+
+
+def verify_key(info, key, require_new_build):
+    if not key:
+        raise SystemExit("Missing SPARKLE_PRIVATE_KEY in release environment.")
+    # A random challenge exercises the signing path even for an already released version.
+    with tempfile.TemporaryDirectory() as directory:
+        challenge = Path(directory) / "challenge.bin"
+        challenge.write_bytes(os.urandom(32))
+        signature = subprocess.check_output(
+            [TOOLS / "sign_update", "-f", "-", "-p", challenge], input=key
+        ).decode().strip()
+        subprocess.run(["swift", ROOT / "scripts/verify-archive.swift",
+                        info["SUPublicEDKey"], signature, challenge], check=True)
     previous = ROOT / "updates/appcast.xml"
-    subprocess.run([TOOLS / "sign_update", *key_args, "--verify", previous], check=True)
+    # Check continuity with the actual signed channel without importing a keychain item.
+    subprocess.run([TOOLS / "sign_update", "-f", "-", "--verify", previous],
+                   input=key, check=True)
     channel = ET.parse(previous).find("channel")
     if channel.findtext(f"{{{NAMESPACE}}}bundleIdentifier") != info["CFBundleIdentifier"]:
         raise SystemExit("Unexpected feed bundle identifier")
-    for old in channel.findall(f"item/{{{NAMESPACE}}}version"):
-        if int(old.text) >= int(info["CFBundleVersion"]):
-            raise SystemExit("Build must be newer than every build in the live feed.")
-    sign_feed(info, package, url, output, key_args, notes)
-    return output
+    builds = channel.findall(f"item/{{{NAMESPACE}}}version")
+    if require_new_build and any(int(old.text) >= int(info["CFBundleVersion"]) for old in builds):
+        raise SystemExit("Build must be newer than every build in the live feed.")
+
+
+def sign_release(info, package, notes, key):
+    version = info["CFBundleShortVersionString"]
+    url = f"https://github.com/eddysaynun/NotchPilot/releases/download/v{version}/{package.name}"
+    output = ROOT / "dist/appcast.xml"
+    signature = sign_feed(info, package, url, output, ["-f", "-"], notes, key=key)
+    # Verify the archive with the public key in the app, independently of the signer.
+    subprocess.run(["swift", ROOT / "scripts/verify-archive.swift", info["SUPublicEDKey"],
+                    signature, package], check=True)

@@ -6,7 +6,7 @@ macOS 14+ 的原生 SwiftUI / AppKit 刘海面板。通过本地日志监控多�
 
 ## 安装与更新
 
-Apple 芯片 Mac 可从 [GitHub Releases](https://github.com/eddysaynun/NotchPilot/releases/latest) 下载 DMG 和 SHA-256 文件。请按发布说明校验下载内容，将应用拖到 `~/Applications` 后启动。当前发布包使用本地签名，未经 Developer ID 签名和 Apple 公证，macOS 可能限制首次启动。
+Apple 芯片 Mac 可从 [GitHub Releases](https://github.com/eddysaynun/NotchPilot/releases/latest) 下载 DMG 和 SHA-256 文件。请按发布说明校验下载内容，将应用拖到 `~/Applications` 后启动。当前发布包使用 ad hoc 签名，未经 Developer ID 签名和 Apple 公证，macOS 可能限制首次启动。
 
 也可以从源码安装。需要 macOS 14+ 和带 Swift 6 的 Xcode 或 Command Line Tools。首次构建会通过 SwiftPM 下载锁定版本的 Sparkle。
 
@@ -109,10 +109,12 @@ make install
 
 | 命令 | 用途 |
 | --- | --- |
-| `make test` | 使用临时目录、模拟日志和独立套接字运行核心检查 |
+| `make test` | 运行发布流程测试和使用模拟日志的核心检查 |
 | `make build` | 生成本地签名的 `dist/NotchPilot.zip` |
 | `make dmg` | 生成仅供本机测试的 `-local.dmg` 和 SHA-256 文件 |
 | `make test-updates` | 在 Apple 芯片 Mac 上用临时密钥、本机服务和一次性 App 验证自动升级 |
+
+正式发布由 [GitHub Actions](https://github.com/eddysaynun/NotchPilot/actions/workflows/release.yml) 完成。`make release-check` 和 `make publish` 仅触发云端验证和发布。详见[发布流程](docs/updates.md)。
 
 如需检查本机真实日志，运行 `swift run -c release PilotChecks --live`。构建后可用 `.build/release/NotchPilot --preview docs` 从示例数据生成截图。
 

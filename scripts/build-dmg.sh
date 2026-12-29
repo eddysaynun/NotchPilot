@@ -2,6 +2,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mode="${1:-local}"
+if [[ "$mode" != local && "${GITHUB_ACTIONS:-}" != true ]]; then
+    echo "Distribution DMGs are built in GitHub Actions. Use make dmg for local tests." >&2
+    exit 1
+fi
 case "$mode" in
   local) suffix="-local" ;;
   --sparkle)

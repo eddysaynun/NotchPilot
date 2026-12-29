@@ -1,6 +1,7 @@
-"""Verify, sign and publish a Sparkle update from the release Mac."""
+"""Verify, sign and publish a Sparkle update using an immutable GitHub Actions artifact."""
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -11,7 +12,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from sign_update import ROOT, sign_release
+from sign_update import ROOT, sign_release, verify_key, verify_package
 
 OUT = ROOT / "dist"
 REPO = "eddysaynun/NotchPilot"
@@ -26,23 +27,61 @@ def api(path, *options):
 
 
 def check_source():
-    if output("git", "branch", "--show-current") != "main":
-        raise SystemExit("Release requires main.")
-    remote = output("git", "remote", "get-url", "--push", "origin")
-    if remote not in {f"git@github.com:{REPO}.git", f"https://github.com/{REPO}.git",
-                      f"https://github.com/{REPO}"}:
-        raise SystemExit("Expected the NotchPilot GitHub remote.")
     sha = output("git", "rev-parse", "HEAD")
-    if os.environ.get("GITHUB_SHA", sha) != sha or api("commits/main")["sha"] != sha:
-        raise SystemExit("Release must use the latest commit on main.")
-    if output("git", "status", "--porcelain"):
-        raise SystemExit("Release requires a clean checkout.")
+    expected = {
+        "GITHUB_ACTIONS": "true",
+        "GITHUB_REPOSITORY": REPO,
+        "GITHUB_EVENT_NAME": "workflow_dispatch",
+        "GITHUB_REF": "refs/heads/main",
+        "GITHUB_SHA": sha,
+    }
+    if any(os.getenv(k) != v for k, v in expected.items()):
+        raise SystemExit("Release requires the main branch of the GitHub Actions workflow.")
+    if output("git", "status", "--porcelain") or api("commits/main")["sha"] != sha:
+        raise SystemExit("Release requires a clean checkout of the latest main commit.")
     return sha
 
 
-def publish(tag, version, notes, files, sha):
-    if check_source() != sha:
-        raise SystemExit("Source changed during signing.")
+def current_ci(sha):
+    runs = api(f"actions/workflows/ci.yml/runs?branch=main&event=push&head_sha={sha}&per_page=1")
+    if not runs["workflow_runs"]:
+        raise SystemExit("No push CI for this commit. Wait for CI registration or rerun the original CI.")
+    run = runs["workflow_runs"][0]
+    if (run["head_sha"], run["head_branch"], run["event"]) != (sha, "main", "push"):
+        raise SystemExit("CI does not match the release commit.")
+    return run
+
+
+def require_success(run):
+    if run["status"] != "completed" or run["conclusion"] != "success":
+        raise SystemExit(f"CI did not succeed: {run['html_url']}")
+    return str(run["id"]), str(run["run_attempt"])
+
+
+def gate():
+    sha = check_source()
+    if os.getenv("EXPECTED_SHA") and os.environ["EXPECTED_SHA"] != sha:
+        raise SystemExit("main moved before dispatch. Review the new commit.")
+    run = current_ci(sha)
+    print(f"Checking {run['html_url']}", flush=True)
+    while run["status"] != "completed":
+        time.sleep(20)
+        run = current_ci(sha)
+    run_id, attempt = require_success(run)
+    check_source()
+    with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+        print(f"run={run_id}", file=out)
+        print(f"attempt={attempt}", file=out)
+
+
+def check_ci():
+    sha = check_source()
+    if require_success(current_ci(sha)) != (os.environ["CI_RUN"], os.environ["CI_ATTEMPT"]):
+        raise SystemExit("CI was rerun. Dispatch a new release for its new artifact.")
+    return sha
+
+
+def publish(tag, version, notes, files, sha, draft_only):
     refs = api(f"git/matching-refs/tags/{tag}")
     if any(ref["ref"] == f"refs/tags/{tag}" for ref in refs):
         raise SystemExit(f"Tag {tag} already exists.")
@@ -55,8 +94,16 @@ def publish(tag, version, notes, files, sha):
             ROOT / f"docs/releases/{version}.md"
         ).read_text().strip():
             raise SystemExit("Existing draft must match the source commit and release notes.")
+        if draft_only:
+            print(f"Matching draft already exists: {tag}")
+            return
         output("gh", "release", "edit", tag, "--repo", REPO, "--notes-file", notes)
         output("gh", "release", "upload", tag, "--repo", REPO, *files)
+    elif draft_only:
+        print(output("gh", "release", "create", tag, "--repo", REPO, "--draft",
+                     "--target", sha, "--title", f"NotchPilot {version}",
+                     "--notes-file", ROOT / f"docs/releases/{version}.md"))
+        return
     else:
         output("gh", "release", "create", tag, "--repo", REPO, "--draft",
                "--target", sha, "--title", f"NotchPilot {version}", "--notes-file", notes, *files)
@@ -78,7 +125,7 @@ def publish(tag, version, notes, files, sha):
         f.name: "sha256:" + hashlib.sha256(f.read_bytes()).hexdigest() for f in files
     }
     if (
-        api("commits/main")["sha"] != sha
+        check_ci() != sha
         or not draft["draft"]
         or draft["tag_name"] != tag
         or draft["target_commitish"] != sha
@@ -122,13 +169,24 @@ def publish(tag, version, notes, files, sha):
 
 def publish_feed(sha, feed, version, url):
     # Only announce a release once its public downloads match the signed files.
-    if check_source() != sha:
-        raise SystemExit("Release is public, but main changed. Check before publishing the feed.")
-    live = ROOT / "updates/appcast.xml"
-    live.write_bytes(feed)
-    output("git", "commit", "--only", "-m", f"发布 NotchPilot {version} 签名更新清单",
-           "--", "updates/appcast.xml")
-    output("git", "-c", "core.hooksPath=/dev/null", "push", "origin", "HEAD:main")
+    query = """mutation($input: CreateCommitOnBranchInput!) {
+      createCommitOnBranch(input: $input) { commit { oid } }
+    }"""
+    payload = {
+        "query": query,
+        "variables": {"input": {
+            "branch": {"repositoryNameWithOwner": REPO, "branchName": "main"},
+            "expectedHeadOid": sha,
+            "message": {"headline": f"发布 NotchPilot {version} 签名更新清单"},
+            "fileChanges": {"additions": [{
+                "path": "updates/appcast.xml", "contents": base64.b64encode(feed).decode()
+            }]},
+        }},
+    }
+    # Atomic compare-and-swap. Never overwrite a newer main commit.
+    result = subprocess.check_output(["gh", "api", "graphql", "--input", "-"],
+                                     input=json.dumps(payload).encode())
+    print("Feed commit:", json.loads(result)["data"]["createCommitOnBranch"]["commit"]["oid"])
     with tempfile.TemporaryDirectory() as folder:
         downloaded = Path(folder) / "appcast.xml"
         for delay in (0, 5, 15, 30, 60, 90, 120):
@@ -142,10 +200,18 @@ def publish_feed(sha, feed, version, url):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--publish", action="store_true")
-    parser.add_argument("--sign", action="store_true", help="Sign without publishing")
-    parser.add_argument("--notarized", action="store_true", help="Require Apple notarization")
-    args = parser.parse_args()
+    parser.add_argument("step", choices=["gate", "prepare", "sign", "deliver"])
+    step = parser.parse_args().step
+    if step == "gate":
+        return gate()
+    mode = os.environ["RELEASE_MODE"]
+    if mode not in {"verify", "draft", "publish"}:
+        raise SystemExit("Unknown release mode")
+    key = os.environ.pop("SPARKLE_PRIVATE_KEY", "").strip().encode()
+    if step != "sign":
+        sha = check_ci()
+    elif os.getenv("GITHUB_ACTIONS") != "true":
+        raise SystemExit("Signing requires the release workflow")
     info = plistlib.loads((ROOT / "Info.plist").read_bytes())
     version = info["CFBundleShortVersionString"]
     build = info["CFBundleVersion"]
@@ -160,12 +226,8 @@ def main():
     print(f"{tag} ({build}) SHA-256 {expected}", flush=True)
     changes = ROOT / f"docs/releases/{version}.md"
     template = (ROOT / ".github/release-notes.md").read_text()
-    if args.notarized:
-        zh = "本版已使用 Developer ID 签名并通过 Apple 公证。"
-        en = "Developer ID signed and notarized by Apple."
-    else:
-        zh = "应用使用本地签名，未经 Developer ID 签名和 Apple 公证。首次安装可能遇到 macOS 安全提示。"
-        en = "Ad hoc signed, without Developer ID or Apple notarization. macOS may block initial launch."
+    zh = "应用使用 ad hoc 签名，未经 Developer ID 签名和 Apple 公证。首次安装可能遇到 macOS 安全提示。"
+    en = "Ad hoc signed, without Developer ID or Apple notarization. macOS may block initial launch."
     notes = OUT / "notes.md"
     notes.write_text(
         template.replace("{{version}}", version)
@@ -175,17 +237,21 @@ def main():
         .replace("{{minimum}}", info["LSMinimumSystemVersion"])
         .replace("{{changes}}", changes.read_text().strip())
     )
-    if not args.publish and not args.sign:
-        return
-    sha = check_source() if args.publish else None
-    summary = changes.read_text().split("## English")[0].strip().splitlines()[1:]
-    summary = "\n".join(summary).strip() + "\n\n" + zh
-    feed = sign_release(info, dmg, summary, args.notarized).read_bytes()
-    if hashlib.sha256(dmg.read_bytes()).hexdigest() != expected:
-        raise SystemExit("DMG changed during signing")
-    print(f"Signed {dmg.name} and appcast.xml", flush=True)
-    if args.publish:
-        publish(tag, version, notes, [dmg, checksum], sha)
+    if step == "prepare":
+        verify_package(info, dmg)
+    elif step == "sign":
+        verify_key(info, key, require_new_build=mode != "verify")
+        if mode == "publish":
+            summary = changes.read_text().split("## English")[0].strip().splitlines()[1:]
+            sign_release(info, dmg, "\n".join(summary).strip() + "\n\n" + zh, key)
+            print("Signed and verified the release DMG and appcast.")
+        else:
+            print("Signing key verified against the current update feed.")
+    elif mode == "draft":
+        publish(tag, version, notes, [], sha, draft_only=True)
+    elif mode == "publish":
+        feed = (OUT / "appcast.xml").read_bytes()
+        publish(tag, version, notes, [dmg, checksum], sha, draft_only=False)
         publish_feed(sha, feed, version, info["SUFeedURL"])
 
 

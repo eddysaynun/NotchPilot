@@ -86,8 +86,10 @@ def test(work, server):
         NSAppTransportSecurity={"NSAllowsLocalNetworking": True},
     )
     sig = sign_feed(
-        info, package, url + "/NotchPilot.dmg", feed, key_args, "Local smoke test"
+        info, package, url + "/NotchPilot.dmg", feed, ["-f", "-"], "Local smoke test",
+        key=key.read_bytes(),
     )
+    subprocess.run(["swift", ROOT / "scripts/verify-archive.swift", pubkey, sig, package], check=True)
     signed = feed.read_bytes()
     cache = Path.home() / "Library/Caches" / identifier
     build = int(info["CFBundleVersion"])
