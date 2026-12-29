@@ -15,7 +15,18 @@ struct Preferences: Codable, Equatable {
     var done = true
     var waiting = true
     var failed = true
-    var seconds = 5
+    var seconds = 10
+    private var timingVersion: Int? = 1
+    private var interrupted: Bool?
+    var stopped: Bool {
+        get { interrupted ?? true }
+        set { interrupted = newValue }
+    }
+    private var showResult: Bool?
+    var summary: Bool {
+        get { showResult ?? true }
+        set { showResult = newValue }
+    }
     var sound = false
     var chime = "Pop"
     var volume = 0.5
@@ -30,21 +41,51 @@ struct Preferences: Codable, Equatable {
         get { wide != true }
         set { wide = !newValue }
     }
-    var rows = 5
+    var rows = 3
     var footer = true
     var remaining = false
     var hotkey = Hotkey.control
-    var disabled = Set<Agent>()
+    var disabled = Set<String>()
+    private var sources: [Agent]?
+    var agents: [Agent] {
+        get { sources ?? Agent.defaults }
+        set { sources = newValue }
+    }
+    var monitored: [Agent] { agents.filter { !disabled.contains($0.id) } }
+
+    mutating func replace(_ old: Agent?, with agent: Agent?) {
+        var list = agents
+        if let old, let index = list.firstIndex(of: old) {
+            let paused = disabled.remove(old.id) != nil
+            list.remove(at: index)
+            if let agent {
+                list.insert(agent, at: index)
+                if paused { disabled.insert(agent.id) }
+            }
+        } else if let agent {
+            list.append(agent)
+        }
+        agents = list
+    }
 
     static func load(_ defaults: UserDefaults = .standard) -> Self {
-        if let data = defaults.data(forKey: "preferences.v2"),
-           let saved = try? JSONDecoder().decode(Self.self, from: data) { return saved }
+        func decoded(_ data: Data) -> Self? {
+            guard var saved = try? JSONDecoder().decode(Self.self, from: data) else { return nil }
+            if saved.timingVersion == nil {
+                if saved.seconds == 5 { saved.seconds = 10 }
+                saved.timingVersion = 1
+                if let migrated = try? JSONEncoder().encode(saved) { defaults.set(migrated, forKey: "preferences.v2") }
+            }
+            return saved
+        }
+        if let data = defaults.data(forKey: "preferences.v2"), let saved = decoded(data) { return saved }
         if defaults === UserDefaults.standard, let previous = UserDefaults.standard.persistentDomain(forName: "com.heyedwardchen.PulseIsland"),
-           let data = previous["preferences.v2"] as? Data, let saved = try? JSONDecoder().decode(Self.self, from: data) {
-            defaults.set(data, forKey: "preferences.v2")
+           let data = previous["preferences.v2"] as? Data, let saved = decoded(data) {
+            if let migrated = try? JSONEncoder().encode(saved) { defaults.set(migrated, forKey: "preferences.v2") }
             return saved
         }
         var values = Self()
+        values.agents = Agent.defaults.filter { Agent.readable($0.logs()) || FileManager.default.fileExists(atPath: $0.settings().path) }
         for (key, path) in ["hover": \Self.hover, "notify": \Self.notify, "primary": \Self.primary,
                             "privacy": \Self.privacy, "sound": \Self.sound] {
             if let value = defaults.object(forKey: key) as? Bool { values[keyPath: path] = value }
@@ -59,7 +100,7 @@ struct Preferences: Codable, Equatable {
         tone.play()
     }
     func shouldNotify(_ phase: Phase) -> Bool {
-        notify && ((phase == .done && done) || (phase == .waiting && waiting) || (phase == .failed && failed))
+        notify && ((phase == .done && done) || (phase == .waiting && waiting) || (phase == .failed && failed) || (phase == .stopped && stopped))
     }
     func percent(_ limit: Limit) -> String {
         "\(Int((remaining ? 100 - limit.used : limit.used).rounded()))%"
@@ -72,7 +113,8 @@ extension Model {
         HookConfig(agent: agent, executable: Bundle.main.executableURL!.path)
     }
     func readServices() {
-        integrated = Set(Agent.allCases.filter { config($0).enabled })
+        discoverAccounts()
+        integrated = Set(prefs.agents.filter { config($0).enabled })
         startup = SMAppService.mainApp.status
     }
     func changeLogin(_ enable: Bool) {
@@ -85,10 +127,10 @@ extension Model {
     func changeHook(_ agent: Agent, enable: Bool) {
         let cfg = config(agent)
         let alert = NSAlert()
-        alert.messageText = (enable ? "接入" : "移除") + " " + agent.rawValue + " 审批？"
-        alert.informativeText = "将备份并更新 ~/" + agent.settings + "，保留其他钩子。" +
+        alert.messageText = (enable ? "接入" : "移除") + " " + agent.name + " 审批？"
+        alert.informativeText = "将备份并更新 " + (cfg.url.path as NSString).abbreviatingWithTildeInPath + "，保留其他钩子。" +
             (enable ? "请先停用其他应用的同类审批，避免重复处理。\n\n" +
-             (agent == .claude ? "包含工具授权和 AskUserQuestion。请重新打开 Claude Code 会话。" :
+             (agent.client == .claude ? "包含工具授权和 AskUserQuestion。请重新打开 Claude Code 会话。" :
                 "仅接收 PermissionRequest。请在 Codex 中审核并信任新钩子。") +
              "\n\n55 秒未处理会交回原应用。" : "")
         alert.addButton(withTitle: enable ? "接入" : "移除")

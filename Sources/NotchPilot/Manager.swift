@@ -29,6 +29,7 @@ struct ManagerView: View {
     @ObservedObject var model: Model
     @Environment(\.colorScheme) private var scheme
     @State private var hover: SectionID?
+    @State private var samplePhase = Phase.done
     private var dark: Bool { scheme == .dark }
     private var palette: Palette { model.prefs.theme.effective(dark) }
     private var accent: Color { palette.accent }
@@ -44,14 +45,14 @@ struct ManagerView: View {
                     if model.section.settings { preferencesNav }
                     ScrollView {
                         VStack(alignment: .leading, spacing: 18) {
-                            if model.section != .about {
-                                Text(model.section == .integrations ? "接入管理" : model.section == .usage ? "账号用量" : model.section.rawValue)
+                            if model.section != .about && model.section != .integrations {
+                                Text(model.section == .usage ? "账号用量" : model.section.rawValue)
                                     .font(.system(size: 21, weight: .semibold))
                             }
                             switch model.section {
                             case .theme: ThemeSettings(theme: $model.prefs.theme)
                             case .general: general
-                            case .integrations: integrations
+                            case .integrations: IntegrationsView(model: model)
                             case .notifications: notifications
                             case .display: display
                             case .sound: sound
@@ -175,63 +176,36 @@ struct ManagerView: View {
         }
     }
 
-    @ViewBuilder private var integrations: some View {
-        GroupBoxView("会话来源") {
-            ForEach(Agent.allCases, id: \.self) { agent in
-                if agent != .codex { Divider() }
-                HStack(spacing: 12) {
-                    Avatar(agent: agent)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(agent.rawValue).fontWeight(.medium)
-                        Text("~/" + agent.folder + (agent == .claude ? "/projects" : "/sessions"))
-                            .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    let count = model.sessions.filter { $0.agent == agent }.count
-                    if !model.prefs.disabled.contains(agent) {
-                        Text(count == 0 ? "暂无会话" : "\(count) 个会话").font(.caption).foregroundStyle(.secondary)
-                    }
-                    Switch(label: "监控 " + agent.rawValue, value: Binding(get: {
-                        !model.prefs.disabled.contains(agent)
-                    }, set: { enable in
-                        if enable { model.prefs.disabled.remove(agent) }
-                        else { model.prefs.disabled.insert(agent) }
-                    }))
-                }.frame(minHeight: 62)
-            }
-        }
-        GroupBoxView("审批接入") {
-            ForEach(Agent.allCases, id: \.self) { agent in
-                if agent != .codex { Divider() }
-                Row("checkmark.shield", agent.rawValue) {
-                    Switch(label: "审批 " + agent.rawValue, value: Binding(get: {
-                        model.integrated.contains(agent)
-                    }, set: { model.changeHook(agent, enable: $0) })).disabled(!model.bridgeReady && !model.integrated.contains(agent))
-                }
-            }
-        }
-        Text(model.bridgeReady ? "审批需要单独接入。启用前请先关闭其他应用的同类审批。" : "审批服务不可用，请检查诊断页。")
-            .font(.caption).foregroundStyle(.secondary).padding(.top, -9)
-    }
-
     @ViewBuilder private var notifications: some View {
         GroupBoxView {
             Row("bell", "显示面板通知") { Switch(label: "显示面板通知", value: $model.prefs.notify) }
             Divider()
             Row("timer", "停留时间") {
                 Picker("停留时间", selection: $model.prefs.seconds) {
-                    ForEach([3, 5, 8, 10], id: \.self) { Text("\($0) 秒").tag($0) }
-                }.labelsHidden().frame(width: 93)
+                    ForEach([3, 5, 8, 10, 15, 20, 30, 60], id: \.self) { Text("\($0) 秒").tag($0) }
+                    Text("手动关闭").tag(0)
+                }.labelsHidden().frame(width: 112)
             }.disabled(!model.prefs.notify)
+            Divider()
+            Row("text.alignleft", "显示结果摘要") {
+                Switch(label: "显示结果摘要", value: $model.prefs.summary)
+            }.disabled(!model.prefs.notify || model.hiddenText)
         }
         GroupBoxView("通知事件") {
             Row("checkmark.circle", "任务完成") { Switch(label: "任务完成", value: $model.prefs.done) }
             Divider()
             Row("bubble.left", "等待回复") { Switch(label: "等待回复", value: $model.prefs.waiting) }
             Divider()
+            Row("stop.circle", "任务中断") { Switch(label: "任务中断", value: $model.prefs.stopped) }
+            Divider()
             Row("exclamationmark.triangle", "任务出错") { Switch(label: "任务出错", value: $model.prefs.failed) }
         }.disabled(!model.prefs.notify)
-        Button("发送测试通知", action: model.previewToast).controlSize(.regular)
+        HStack {
+            Picker("测试通知", selection: $samplePhase) {
+                ForEach([Phase.done, .waiting, .failed, .stopped], id: \.self) { Text($0.rawValue).tag($0) }
+            }.labelsHidden().frame(width: 100)
+            Button("发送测试通知") { model.previewToast(samplePhase) }
+        }.controlSize(.regular)
     }
 
     @ViewBuilder private var display: some View {
@@ -306,8 +280,7 @@ struct ManagerView: View {
         ForEach(model.usage) { session in
             GroupBoxView {
                 HStack {
-                    Avatar(agent: session.agent)
-                    Text(session.agent.rawValue).fontWeight(.semibold)
+                    Text(session.agent.name).fontWeight(.semibold)
                     Spacer()
                     Text("更新于 " + session.limitDate.formatted(date: .omitted, time: .shortened)).foregroundStyle(.secondary).font(.caption)
                 }.frame(height: 56)
@@ -357,10 +330,11 @@ struct ManagerView: View {
             Row("keyboard", "全局快捷键") { Text(model.keyConflict ? "注册失败" : model.prefs.hotkey.rawValue) }
         }
         GroupBoxView("日志目录") {
-            ForEach(Agent.allCases, id: \.self) { agent in
-                if agent != .codex { Divider() }
-                let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(agent.folder + (agent == .claude ? "/projects" : "/sessions"))
-                Row("folder", agent.rawValue) {
+            if model.prefs.agents.isEmpty { Text("暂无账号").foregroundStyle(.secondary).frame(height: 46) }
+            ForEach(model.prefs.agents) { agent in
+                if agent.id != model.prefs.agents.first?.id { Divider() }
+                let url = agent.logs()
+                Row("folder", agent.name) {
                     if FileManager.default.isReadableFile(atPath: url.path) {
                         Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                     } else { Text("不可用").foregroundStyle(.secondary) }
@@ -374,9 +348,9 @@ struct ManagerView: View {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "NotchPilot.txt"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        let counts = Agent.allCases.map { agent in
+        let counts = model.prefs.agents.enumerated().map { index, agent in
             let rows = model.sessions.filter { $0.agent == agent }
-            return "\(agent.rawValue)  \(rows.count) 个会话，\(rows.filter { $0.phase.live }.count) 个活跃，审批接入 \(model.integrated.contains(agent))"
+            return "\(agent.client.rawValue) #\(index + 1)  \(rows.count) 个会话，\(rows.filter { $0.phase.live }.count) 个活跃，审批接入 \(model.integrated.contains(agent))"
         }
         let report = ["NotchPilot \(version)", ProcessInfo.processInfo.operatingSystemVersionString,
                       "审批服务可用 \(model.bridgeReady)", "快捷键冲突 \(model.keyConflict)"] + counts
@@ -405,7 +379,7 @@ struct ManagerView: View {
     }
 }
 
-private struct GroupBoxView<Content: View>: View {
+struct GroupBoxView<Content: View>: View {
     let title: String
     let content: Content
     @Environment(\.palette) private var palette
@@ -447,7 +421,7 @@ private struct Row<Content: View>: View {
     }
 }
 
-private struct Switch: View {
+struct Switch: View {
     let label: String
     @Binding var value: Bool
     var body: some View {

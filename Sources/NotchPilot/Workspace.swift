@@ -96,8 +96,8 @@ struct SessionsView: View {
     private var rows: [Session] {
         model.sessions.filter { s in
             (agent == nil || s.agent == agent) && (!live || s.phase.live) &&
-            (search.isEmpty || s.agent.rawValue.localizedCaseInsensitiveContains(search) ||
-             (!model.hiddenText && (s.name.localizedCaseInsensitiveContains(search) || s.project.localizedCaseInsensitiveContains(search))))
+            (search.isEmpty || s.agent.name.localizedCaseInsensitiveContains(search) ||
+             (!model.hiddenText && (s.displayTitle.localizedCaseInsensitiveContains(search) || s.project.localizedCaseInsensitiveContains(search))))
         }.sorted { a, b in
             if a.phase.live != b.phase.live { return a.phase.live }
             if a.phase.live { return (a.started ?? .distantPast) > (b.started ?? .distantPast) }
@@ -119,7 +119,7 @@ struct SessionsView: View {
             }.padding(.horizontal, 9).frame(width: 178, height: 29).background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 8))
             Picker("账号", selection: $agent) {
                 Text("所有账号").tag(Agent?.none)
-                ForEach(Agent.allCases, id: \.self) { a in Text(a.rawValue).tag(Optional(a)) }
+                ForEach(model.prefs.agents) { a in Text(a.name).tag(Optional(a)) }
             }.labelsHidden().frame(width: 112)
             Toggle("仅进行中", isOn: $live).toggleStyle(.checkbox)
         }
@@ -152,19 +152,16 @@ struct SessionsView: View {
     }
 
     private func row(_ s: Session) -> some View {
-        let tint = palette.fg.opacity(model.prefs.theme.secondaryOpacity)
         let state: Color = s.phase == .running ? palette.accent :
             s.phase == .waiting ? .orange : s.phase == .failed ? .red : .secondary
         return Button { model.jump(s) } label: {
             HStack(spacing: 16) {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(model.hiddenText ? String(s.thread.suffix(6)) : s.name).fontWeight(.medium).lineLimit(1)
+                    Text(model.hiddenText ? String(s.thread.suffix(6)) : s.displayTitle).fontWeight(.medium).lineLimit(1)
                     Text(model.hiddenText ? "•••••" : s.project).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }.frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 6) {
-                    AgentMark(agent: s.agent, tint: tint).frame(width: 16, height: 16)
-                    Text(s.agent.rawValue)
-                }.frame(width: 112, alignment: .leading)
+                Text(s.agent.name).lineLimit(1).help(s.agent.name)
+                    .frame(width: 112, alignment: .leading)
                 HStack(spacing: 6) {
                     Image(systemName: s.phase.icon)
                     Text(s.phase.rawValue)

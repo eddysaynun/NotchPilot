@@ -24,6 +24,7 @@ final class Controller: NSObject, NSApplicationDelegate {
     private let monitor = Monitor()
     private let queue = DispatchQueue(label: "pilot.monitor", qos: .utility)
     private var polling = false
+    private var previousScan: Date?
     private var manager: NSWindow?
     private var refreshQueued = false
     private var panel: Panel!
@@ -35,7 +36,8 @@ final class Controller: NSObject, NSApplicationDelegate {
     private var suppressed = false
     private var showingMenu = false
     private var pending: [UUID: (Data?) -> Void] = [:]
-    private var toastTimer: Timer?
+    private var notices = Notices()
+    private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
     private var lastFrame = NSRect.zero
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -54,8 +56,8 @@ final class Controller: NSObject, NSApplicationDelegate {
         panel.contentView = host
         panel.crownClick = { [weak self] point in
             guard let self, point.y >= self.panel.frame.height - self.model.bar - 2 else { return false }
-            // Keep the pin, bell and settings controls independent of the crown gesture.
-            if self.model.expanded && point.x > self.panel.frame.width / 2 { return false }
+            // Let the quota and toolbar buttons handle their own clicks.
+            if self.model.expanded && (self.model.showsQuota || point.x > self.panel.frame.width / 2) { return false }
             if self.model.expanded && !self.model.pinned { self.model.pinned = true }
             else { self.toggle() }
             return true
@@ -65,8 +67,9 @@ final class Controller: NSObject, NSApplicationDelegate {
         model.menu = { [weak self] in self?.openManager(.display) }
         model.manage = { [weak self] in self?.openManager(.sessions) }
         model.apply = { [weak self] old in self?.apply(old) }
-        model.refresh = { [weak self] in self?.poll(force: true) }
-        model.previewToast = { [weak self] in self?.testToast() }
+        model.refresh = { [weak self] in self?.model.readServices(); self?.poll(force: true) }
+        model.previewToast = { [weak self] phase in self?.testToast(phase) }
+        model.dismissToast = { [weak self] in self?.nextNotice() }
         model.respond = { [weak self] id, data in self?.answer(id, data) }
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
@@ -86,7 +89,7 @@ final class Controller: NSObject, NSApplicationDelegate {
             if event.keyCode == 53, self?.model.expanded == true { self?.collapse(); return nil }
             return event
         }
-        model.bridgeReady = Bridge().listen { [weak self] request, reply in
+        model.bridgeReady = Bridge().listen(agents: { [weak self] in self?.model.prefs.agents ?? [] }) { [weak self] request, reply in
             guard let self else { reply(nil); return }
             self.pending[request.id] = reply
             self.model.requests.append(request)
@@ -146,14 +149,15 @@ final class Controller: NSObject, NSApplicationDelegate {
             return
         }
         polling = true
-        let disabled = model.prefs.disabled
+        let agents = model.prefs.monitored
+        let began = Date()
         queue.async {
-            let sessions = self.monitor.poll(force: force, disabled: disabled)
-            DispatchQueue.main.async { self.publish(sessions) }
+            let sessions = self.monitor.poll(force: force, agents: agents)
+            DispatchQueue.main.async { self.publish(sessions, began: began) }
         }
     }
 
-    private func publish(_ sessions: [Session]) {
+    private func publish(_ sessions: [Session], began: Date) {
         polling = false
         if refreshQueued {
             refreshQueued = false
@@ -161,6 +165,8 @@ final class Controller: NSObject, NSApplicationDelegate {
             return
         }
         if model.refreshing { model.refreshing = false }
+        let since = previousScan
+        previousScan = began
         guard model.sessions != sessions || !model.ready else { return }
         let previous = model.sessions
         model.sessions = sessions
@@ -168,42 +174,69 @@ final class Controller: NSObject, NSApplicationDelegate {
         guard model.ready, model.prefs.notify else { return }
         let changed = sessions.filter { current in
             guard model.prefs.shouldNotify(current.phase), current.updated.timeIntervalSinceNow > -45 else { return false }
-            return previous.contains { $0.id == current.id && $0.phase != current.phase }
+            if let prior = previous.first(where: { $0.id == current.id }) { return prior.phase != current.phase }
+            // Short tasks can start and finish between two polls.
+            return since.map { current.updated >= $0 } ?? false
         }
-        guard let session = changed.first else { return }
+        guard !changed.isEmpty else { return }
         model.prefs.play()
-        toast(session)
+        guard !model.expanded else { return }
+        notices.append(changed, seconds: model.prefs.seconds, now: uptime)
+        syncNotice()
     }
-    private func toast(_ session: Session) {
-        if !model.expanded {
-            model.toast = session
-            toastTimer?.invalidate()
-            toastTimer = Timer.scheduledTimer(withTimeInterval: Double(model.prefs.seconds), repeats: false) { [weak self] _ in
-                self?.model.toast = nil
-                self?.layout()
-            }
-        }
+
+    private func syncNotice() {
+        if model.toast != notices.current { model.toast = notices.current }
+        if model.queuedNotices != notices.waiting.count { model.queuedNotices = notices.waiting.count }
+        layout()
     }
-    private func testToast() {
+
+    private func nextNotice() {
+        notices.next(seconds: model.prefs.seconds, now: uptime)
+        if notices.current == nil { suppressed = true }
+        syncNotice()
+    }
+
+    private func clearNotices() {
+        notices = Notices()
+        model.toast = nil
+        model.queuedNotices = 0
+    }
+
+    private func testToast(_ phase: Phase) {
         collapse()
         var session = Session(agent: .codex, thread: "preview")
-        session.title = "这是一次测试通知"
-        session.phase = .done
+        session.title = "测试通知 · 构建应用"
+        session.cwd = "/Projects/NotchPilot"
+        session.phase = phase
+        switch phase {
+        case .failed: session.reply = "构建失败，请查看错误日志"
+        case .waiting: session.activity = "等待你确认下一步操作"
+        case .stopped: session.activity = "已停止执行构建命令"
+        default: session.reply = "构建成功，所有检查通过"
+        }
         model.prefs.play()
-        toast(session)
-        layout()
+        notices.append([session], seconds: model.prefs.seconds, now: uptime)
+        syncNotice()
     }
 
     private func apply(_ old: Preferences) {
         let p = model.prefs
         if p.theme.mode != old.theme.mode { manager?.appearance = p.theme.mode.appearance }
         if p.hotkey != old.hotkey { registerKey() }
-        if p.disabled != old.disabled {
-            model.sessions.removeAll { p.disabled.contains($0.agent) }
-            model.toast = nil
+        if p.agents != old.agents { model.readServices() }
+        if p.monitored != old.monitored {
+            previousScan = nil
+            let retained = Set(p.monitored)
+            model.sessions.removeAll { !retained.contains($0.agent) }
+            if case .details(let id) = model.page, !model.sessions.contains(where: { $0.id == id }) {
+                model.page = .list
+            }
+            clearNotices()
             poll(force: true)
         }
-        if !p.notify { model.toast = nil }
+        if !p.notify { clearNotices() }
+        if p.seconds != old.seconds { notices.restart(seconds: p.seconds, now: uptime) }
         if p.privacy && model.page == .approvals { model.show(.list) }
         if old.primary != p.primary { screenChanged() }
         else { layout() }
@@ -242,6 +275,13 @@ final class Controller: NSObject, NSApplicationDelegate {
 
     private func hover() {
         guard !showingMenu else { return }
+        if model.toast != nil {
+            onSince = nil
+            let inside = lastFrame.insetBy(dx: -4, dy: -4).contains(NSEvent.mouseLocation)
+            notices.tick(inside: inside, seconds: model.prefs.seconds, now: uptime)
+            if model.toast != notices.current { syncNotice() }
+            return
+        }
         let inside = lastFrame.insetBy(dx: model.expanded ? -4 : 8, dy: 0).contains(NSEvent.mouseLocation)
         if inside {
             offSince = nil
@@ -263,7 +303,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         else { expand(page: model.requests.isEmpty ? .list : .approvals, pinned: true) }
     }
     private func expand(page: Page, pinned: Bool = false) {
-        model.toast = nil
+        clearNotices()
         model.expanded = true
         if pinned { model.pinned = true }
         model.page = page
@@ -274,7 +314,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         model.pinned = false
         model.expanded = false
         model.page = .list
-        model.toast = nil
+        clearNotices()
         suppressed = true
         layout()
     }

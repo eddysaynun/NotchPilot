@@ -2,19 +2,6 @@ import Foundation
 
 public typealias JSON = [String: Any]
 
-public enum Agent: String, CaseIterable, Codable {
-    case codex = "Codex A", second = "Codex B", claude = "Claude Code"
-
-    public var folder: String {
-        switch self {
-        case .codex: return ".codex"
-        case .second: return ".codex-b"
-        case .claude: return ".claude"
-        }
-    }
-    public var settings: String { folder + (self == .claude ? "/settings.json" : "/hooks.json") }
-}
-
 public enum Phase: String {
     case running = "进行中", waiting = "待回复", done = "已完成", failed = "出错", stopped = "已中断", idle = "无更新"
     public var live: Bool { self == .running || self == .waiting }
@@ -34,11 +21,11 @@ public struct Limit: Equatable {
 public struct Session: Identifiable, Equatable {
     public let agent: Agent
     public let thread: String
-    public var id: String { agent.folder + "/" + thread }
+    public var id: String { agent.id + "/" + thread }
     public var title = ""
     public var cwd = ""
     public var project: String {
-        cwd.isEmpty ? agent.rawValue : URL(fileURLWithPath: cwd).lastPathComponent
+        cwd.isEmpty ? agent.name : URL(fileURLWithPath: cwd).lastPathComponent
     }
     public var model = ""
     public var prompt = ""
@@ -56,19 +43,32 @@ public struct Session: Identifiable, Equatable {
     public var desktop = true
     public var name: String { !title.isEmpty ? title : (prompt.isEmpty ? project : prompt) }
 
+    public var promptPreview: String {
+        let text = prompt.components(separatedBy: "# My request:").last ?? prompt
+        return text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+    public var displayTitle: String {
+        if !title.isEmpty && !title.hasPrefix("# Files mentioned") { return title }
+        return promptPreview.isEmpty ? project : promptPreview
+    }
+
     public init(agent: Agent, thread: String) {
         self.agent = agent
+        desktop = agent.client == .codex
         self.thread = thread
     }
 
     public mutating func ingest(_ record: JSON, at time: Date) {
-        guard let type = record["type"] as? String else { return }
+        let type = record["type"] as? String ?? ""
+        let native = agent.client == .codex || agent.client == .claude
+        guard native ? !type.isEmpty : readTranscript(record, at: time) else { return }
         updated = time
         let slot = Int(time.timeIntervalSince1970 / 1800)
         if activitySlots.insert(slot).inserted && activitySlots.count > 48 {
             activitySlots = activitySlots.filter { $0 > slot - 48 }
         }
-        if agent == .claude { readClaude(record, type); return }
+        guard native else { return }
+        if agent.client == .claude { readClaude(record, type); return }
         guard let p = record["payload"] as? JSON else { return }
         let event = (p["type"] as? String ?? "").lowercased()
         switch type {
@@ -137,7 +137,8 @@ public struct Session: Identifiable, Equatable {
 
     private mutating func setPrompt(_ raw: String?) {
         guard let raw, !raw.isEmpty else { return }
-        prompt = String(raw.trimmingCharacters(in: .whitespacesAndNewlines).prefix(512))
+        let request = raw.hasPrefix("# Files mentioned") ? raw.components(separatedBy: "# My request:").last ?? raw : raw
+        prompt = String(request.trimmingCharacters(in: .whitespacesAndNewlines).prefix(512))
         if phase != .running { started = updated; reply = "" }
         phase = .running
         activity = ""

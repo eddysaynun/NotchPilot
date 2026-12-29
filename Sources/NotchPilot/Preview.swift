@@ -4,7 +4,7 @@ import PilotCore
 
 // Reproducible screenshots with synthetic content only.
 @MainActor func preview(_ folder: URL) throws {
-    let model = Model()
+    let model = Model(prefs: Preferences(), preview: true)
     model.ready = true
     model.bar = 32
     for (i, title) in ["调整搜索页的筛选逻辑", "为账单导出添加自动化测试", "修复深色模式下的导航栏", "更新本地开发文档", "整理最近一周的提交记录"].enumerated() {
@@ -12,11 +12,12 @@ import PilotCore
         s.title = title
         s.cwd = "/Projects/" + ["Atlas", "Ledger", "Atlas", "studio", "Ledger"][i]
         s.model = "gpt-5"
-        s.prompt = "搜索页需要支持按时间筛选，并保留上次使用的条件。"
+        s.prompt = ["搜索页需要支持按时间筛选，并保留上次使用的条件。", "补充导出空账单和跨月账单的测试。", "切换到深色模式时，导航栏文字看不清。", "同步更新本地启动步骤。", "按项目整理本周的提交。"][i]
         s.reply = "筛选条件已经保存到本地，正在检查搜索页重新打开后的显示效果。"
+        if i == 3 { s.reply = "已更新安装步骤和常用命令示例。" }
         s.context = 0.38
         let date = Date().addingTimeInterval(-Double(i * 95))
-        if s.agent != .claude {
+        if s.agent.client != .claude {
             let limit: JSON = ["used_percent": s.agent == .codex ? 23.0 : 47.0, "window_minutes": 10080,
                                "resets_at": Date().addingTimeInterval(7200).timeIntervalSince1970]
             let event: JSON = ["type": "token_count", "rate_limits": ["primary": limit]]
@@ -35,8 +36,9 @@ import PilotCore
     let test: JSON = ["hook_event_name": "PermissionRequest", "tool_name": "Bash", "cwd": "/Projects/Atlas",
                       "tool_input": ["command": "swift build", "description": "构建应用"]]
     let approval = Approval(agent: .codex, bytes: try JSONSerialization.data(withJSONObject: test))!
-    for name in ["compact", "list", "detail", "quota", "approval"] {
-        model.expanded = name != "compact"
+    for name in ["compact", "notice", "list", "detail", "quota", "approval"] {
+        model.expanded = name != "compact" && name != "notice"
+        model.toast = name == "notice" ? model.sessions[3] : nil
         if name == "detail" { model.page = .details(model.sessions[0].id) }
         if name == "quota" { model.page = .quota }
         if name == "approval" { model.requests = [approval]; model.page = .approvals }

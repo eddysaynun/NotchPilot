@@ -9,7 +9,10 @@ enum Page: Equatable { case list, quota, details(String), approvals }
 enum Filter: String, CaseIterable { case all = "全部", live = "进行中", past = "已结束" }
 
 final class Model: ObservableObject {
-    @Published var section = SectionID.sessions
+    @Published var section = SectionID.sessions {
+        didSet { if section == .integrations && oldValue != section { discoverAccounts() } }
+    }
+    @Published var candidates: [Agent] = []
     @Published var sessions: [Session] = []
     @Published var expanded = false
     @Published var pinned = false
@@ -19,7 +22,16 @@ final class Model: ObservableObject {
     @Published var bar: CGFloat = 33
     @Published var toast: Session?
     @Published var requests: [Approval] = []
-    @Published var prefs = Preferences.load() {
+    private let preview: Bool
+    init(prefs: Preferences = .load(), preview: Bool = false) {
+        self.prefs = prefs
+        self.preview = preview
+    }
+    func discoverAccounts() {
+        guard !preview && section == .integrations else { return }
+        candidates = Agent.discover(excluding: prefs.agents)
+    }
+    @Published var prefs: Preferences {
         didSet {
             guard oldValue != prefs else { return }
             if let data = try? JSONEncoder().encode(prefs) { UserDefaults.standard.set(data, forKey: "preferences.v2") }
@@ -34,7 +46,9 @@ final class Model: ObservableObject {
     @Published var refreshing = false
     var apply: (Preferences) -> Void = { _ in }
     var refresh: () -> Void = {}
-    var previewToast: () -> Void = {}
+    var previewToast: (Phase) -> Void = { _ in }
+    var dismissToast: () -> Void = {}
+    @Published var queuedNotices = 0
     var manage: () -> Void = {}
     @Published var ready = false
 
@@ -60,7 +74,7 @@ final class Model: ObservableObject {
         }
     }
     var usage: [Session] {
-        Agent.allCases.compactMap { agent in
+        prefs.monitored.compactMap { agent in
             sessions.filter { $0.agent == agent && !$0.limits.isEmpty }.max { $0.limitDate < $1.limitDate }
         }
     }
@@ -68,19 +82,20 @@ final class Model: ObservableObject {
         self.page = page
         resize()
     }
+    var showsQuota: Bool { prefs.footer && !usage.isEmpty }
     var size: CGSize {
         guard expanded else {
-            if toast != nil { return CGSize(width: max(320, gap + 146), height: bar + 47) }
+            if toast != nil { return CGSize(width: max(396, gap + 146), height: bar + (hiddenText ? 52 : 72)) }
             return CGSize(width: gap + (prefs.compact ? 80 : 146), height: bar)
         }
         let content: CGFloat
         switch page {
-        case .list: content = 52 + max(128, CGFloat(min(prefs.rows, visible.count)) * 62) + (prefs.footer ? 63 : 16)
+        case .list: content = PanelMetrics.filters + max(80, CGFloat(min(prefs.rows, visible.count)) * PanelMetrics.row) + PanelMetrics.bottom
         case .details: content = 322
         case .approvals: content = 365
-        case .quota: content = max(175, CGFloat(usage.map { $0.limits.count }.reduce(0,+)) * 65 + CGFloat(usage.count * 30)) + 60
+        case .quota: content = min(460, max(175, CGFloat(usage.map { $0.limits.count }.reduce(0,+)) * 65 + CGFloat(usage.count * 30))) + 60
         }
-        return CGSize(width: max(468, gap + 254), height: bar + content)
+        return CGSize(width: max(580, gap + 388), height: bar + content)
     }
     func copy(_ value: String) {
         NSPasteboard.general.clearContents()
@@ -88,9 +103,17 @@ final class Model: ObservableObject {
     }
 
     func jump(_ session: Session) {
-        close()
+        if toast?.id == session.id { dismissToast() } else { close() }
         if session.thread == "preview" { return }
-        if session.agent == .claude || !session.desktop {
+        if session.agent.client == .cursor {
+            if let editor = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == "Cursor" }) {
+                editor.activate()
+                return
+            }
+            NSWorkspace.shared.activateFileViewerSelecting([session.agent.logs().appendingPathComponent(session.thread)])
+            return
+        }
+        if !session.desktop {
             let apps = ["com.googlecode.iterm2", "dev.warp.Warp-Stable", "com.apple.Terminal", "com.microsoft.VSCode"]
             for id in apps {
                 if let app = NSRunningApplication.runningApplications(withBundleIdentifier: id).first {
@@ -110,10 +133,14 @@ final class Model: ObservableObject {
             event.setParam(NSAppleEventDescriptor(string: link), forKeyword: AEKeyword(keyDirectObject))
             app.activate()
             DispatchQueue.global().async { _ = try? event.sendEvent(options: .noReply, timeout: 2) }
-        } else if session.agent == .second {
+        } else if session.agent.isSecond {
             let app = URL(fileURLWithPath: "/Applications/ChatGPT B.app")
             NSWorkspace.shared.openApplication(at: app, configuration: .init()) { _, _ in }
-        } else if let url = URL(string: link) { NSWorkspace.shared.open(url) }
+        } else if session.agent.isPrimary, let url = URL(string: link) {
+            NSWorkspace.shared.open(url)
+        } else {
+            NSWorkspace.shared.activateFileViewerSelecting([session.agent.root()])
+        }
     }
 
     static func instance(_ agent: Agent) -> NSRunningApplication? {
@@ -124,7 +151,9 @@ final class Model: ObservableObject {
             task.standardOutput = pipe
             guard (try? task.run()) != nil else { return false }
             let command = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            return !command.isEmpty && command.contains("/.codex-b/desktop-data") == (agent == .second)
+            let directory = agent.root().appendingPathComponent("desktop-data").path
+            if command.contains(directory) { return true }
+            return agent.isPrimary && !command.isEmpty && !command.contains("/desktop-data")
         }
     }
 }

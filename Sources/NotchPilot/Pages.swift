@@ -21,27 +21,29 @@ struct QuotaView: View {
             if model.usage.isEmpty {
                 Text("近期会话未报告额度").foregroundStyle(soft).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            ForEach(model.usage) { session in
-                HStack {
-                    Text(session.agent.rawValue).fontWeight(.semibold)
-                    Spacer()
-                    Text(age(session.limitDate) + "更新").foregroundStyle(soft).font(.caption)
-                }.frame(height: 30)
-                ForEach(session.limits, id: \.minutes) { limit in
-                    VStack(spacing: 9) {
-                        HStack {
-                            Text(limit.label)
-                            Text(model.prefs.percent(limit)).fontWeight(.semibold).foregroundStyle(model.prefs.theme.signal)
-                            Spacer()
-                            if let date = limit.resets {
-                                Text(date < Date() ? "已到重置时间，等待同步" : date.formatted(.dateTime.month().day().hour().minute()) + " 重置")
-                                    .font(.caption).foregroundStyle(soft)
+            ScrollView {
+                ForEach(model.usage) { session in
+                    HStack {
+                        Text(session.agent.name).fontWeight(.semibold).lineLimit(1)
+                        Spacer()
+                        Text(age(session.limitDate) + "更新").foregroundStyle(soft).font(.caption)
+                    }.frame(height: 30)
+                    ForEach(session.limits, id: \.minutes) { limit in
+                        VStack(spacing: 9) {
+                            HStack {
+                                Text(limit.label)
+                                Text(model.prefs.percent(limit)).fontWeight(.semibold).foregroundStyle(model.prefs.theme.signal)
+                                Spacer()
+                                if let date = limit.resets {
+                                    Text(date < Date() ? "已到重置时间，等待同步" : date.formatted(.dateTime.month().day().hour().minute()) + " 重置")
+                                        .font(.caption).foregroundStyle(soft)
+                                }
                             }
-                        }
-                        Meter(limit: limit, agent: session.agent, remaining: model.prefs.remaining)
-                    }.frame(height: 65)
-                }
-            }.padding(.horizontal, 8)
+                            Meter(limit: limit, agent: session.agent, remaining: model.prefs.remaining)
+                        }.frame(height: 65)
+                    }
+                }.padding(.horizontal, 8)
+            }.scrollBounceBehavior(.basedOnSize)
         }
     }
 }
@@ -53,9 +55,9 @@ struct Detail: View {
     var body: some View {
         if let s = model.sessions.first(where: { $0.id == id }) {
             VStack(alignment: .leading, spacing: 0) {
-                PageBar(model: model, title: model.hiddenText ? s.agent.rawValue : s.name)
+                PageBar(model: model, title: model.hiddenText ? s.agent.name : s.displayTitle)
                 HStack(spacing: 10) {
-                    Text(s.agent.rawValue).foregroundStyle(model.prefs.theme.signal)
+                    Text(s.agent.name).lineLimit(1).foregroundStyle(model.prefs.theme.signal)
                     Text(s.model).foregroundStyle(soft).lineLimit(1)
                     Spacer()
                     if let ratio = s.context {
@@ -84,7 +86,7 @@ struct Detail: View {
                     Spacer()
                     Text(age(s.updated)).font(.caption).foregroundStyle(soft)
                     Button { model.jump(s) } label: {
-                        Label(s.desktop && s.agent != .claude ? "打开会话" : "切换到终端", systemImage: "arrow.up.right")
+                        Label(s.agent.client == .cursor ? "打开 Cursor" : s.desktop ? "打开会话" : "切换到终端", systemImage: "arrow.up.right")
                             .font(.system(size: 12, weight: .semibold)).padding(.horizontal, 12).frame(height: 29)
                             .background(model.prefs.theme.signal, in: Capsule()).foregroundStyle(.black)
                     }
@@ -109,7 +111,7 @@ struct ApprovalView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                PageBar(model: model, title: request.agent.rawValue + " · " + request.tool)
+                PageBar(model: model, title: request.agent.name + " · " + request.tool)
                 Text(request.deadline, style: .timer).monospacedDigit().foregroundStyle(amber).frame(width: 54)
             }
             Text(request.cwd).font(.caption).foregroundStyle(soft).textSelection(.enabled).padding(.bottom, 8)

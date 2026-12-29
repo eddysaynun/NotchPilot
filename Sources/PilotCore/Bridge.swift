@@ -63,18 +63,18 @@ public struct Bridge {
         return nil
     }
 
-    public func request(agent: Agent, bytes: Data) -> Data? {
+    public func request(agentID: String, bytes: Data) -> Data? {
         guard bytes.count <= maxBytes else { return nil }
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         guard endpoint({ connect(fd, $0, $1) }) == 0, trusted(fd),
-              sendAll(Data((agent.rawValue + "\n").utf8) + bytes, fd) else { return nil }
+              sendAll(Data((agentID + "\n").utf8) + bytes, fd) else { return nil }
         shutdown(fd, SHUT_WR)
         return readAll(fd, seconds: 58)
     }
 
-    public func listen(_ receive: @escaping (Approval, @escaping (Data?) -> Void) -> Void) -> Bool {
+    public func listen(agents: @escaping () -> [Agent], _ receive: @escaping (Approval, @escaping (Data?) -> Void) -> Void) -> Bool {
         let server = socket(AF_UNIX, SOCK_STREAM, 0)
         guard server >= 0 else { return false }
         unlink(path)
@@ -87,13 +87,17 @@ public struct Bridge {
                 let fd = accept(server, nil, nil)
                 if fd < 0 { if errno == EINTR { continue }; break }
                 DispatchQueue.global(qos: .utility).async {
-                    guard self.trusted(fd), let data = self.readAll(fd, seconds: 2), let sep = data.firstIndex(of: 10),
-                          let agent = Agent(rawValue: String(decoding: data[..<sep], as: UTF8.self)),
-                          let request = Approval(agent: agent, bytes: data.suffix(from: sep + 1)) else {
+                    guard self.trusted(fd), let data = self.readAll(fd, seconds: 2), let sep = data.firstIndex(of: 10) else {
                         close(fd)
                         return
                     }
+                    let id = String(decoding: data[..<sep], as: UTF8.self)
                     DispatchQueue.main.async {
+                        guard let agent = agents().first(where: { $0.id == id }),
+                              let request = Approval(agent: agent, bytes: data.suffix(from: sep + 1)) else {
+                            close(fd)
+                            return
+                        }
                         receive(request) { result in
                             if let result, Date() < request.deadline { _ = self.sendAll(result, fd) }
                             close(fd)

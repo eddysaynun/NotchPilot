@@ -8,8 +8,8 @@ if CommandLine.arguments.dropFirst().first == "--hook" {
         guard let chunk = try? FileHandle.standardInput.read(upToCount: 16384), !chunk.isEmpty else { break }
         data.append(chunk)
     }
-    if let name = CommandLine.arguments.last, let agent = Agent(rawValue: name),
-       let result = bridge.request(agent: agent, bytes: data), !result.isEmpty {
+    if CommandLine.arguments.count == 3, let id = CommandLine.arguments.last,
+       let result = bridge.request(agentID: id, bytes: data), !result.isEmpty {
         FileHandle.standardOutput.write(result)
     }
     exit(0)

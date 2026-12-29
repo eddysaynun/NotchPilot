@@ -44,7 +44,7 @@ func verifyFiles() throws {
     try file.close()
     s = monitor.poll().first!
     check(s.phase == .done && s.reply == "完成", "incremental completion")
-    check(monitor.poll(disabled: [.codex]).isEmpty, "disabled monitor clears loaded sessions")
+    check(monitor.poll(agents: []).isEmpty, "disabled monitor clears loaded sessions")
     check(monitor.poll(force: true).first?.title == "Test", "re-enabled monitor reads old directories")
     try event("task_started").write(to: url, options: .atomic)
     s = monitor.poll().first!
@@ -80,14 +80,16 @@ func verifyFiles() throws {
 }
 
 try verifyFiles()
+let customCodex = try verifyProfiles()
+verifyNotices()
 if CommandLine.arguments.contains("--live") {
     let now = Date()
     let monitor = Monitor()
     let sessions = monitor.poll()
     print("Loaded", sessions.count, "sessions in", -now.timeIntervalSinceNow, "s")
-    for agent in Agent.allCases {
+    for agent in Agent.defaults {
         let group = sessions.filter { $0.agent == agent }
-        print(agent.rawValue, group.count, "total,", group.filter { $0.phase.live }.count, "active, quota:", group.first?.limits.map(\.used) ?? [])
+        print(agent.name, group.count, "total,", group.filter { $0.phase.live }.count, "active, quota:", group.first?.limits.map(\.used) ?? [])
     }
     let start = Date()
     _ = monitor.poll()
@@ -97,16 +99,17 @@ if CommandLine.arguments.contains("--live") {
 let name = "pilot-check-\(getpid())"
 let bridge = Bridge(name: name)
 let fixture = try json(["hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":["command":"pwd"]])
-check(bridge.request(agent: .codex, bytes: fixture) == nil, "no server leaves default prompt intact")
-check(bridge.listen { request, reply in
-    reply(request.agent == .claude ? nil : request.response(allow: request.agent == .second))
+check(bridge.request(agentID: Agent.codex.id, bytes: fixture) == nil, "no server leaves default prompt intact")
+check(bridge.listen(agents: { Agent.defaults + [customCodex] }) { request, reply in
+    reply(request.agent == .claude ? nil : request.response(allow: request.agent == .second || request.agent == customCodex))
 }, "private test socket")
 DispatchQueue.global().async {
-    for (agent, match) in [(Agent.codex,"deny"),(.second,"allow"),(.claude,"")] {
-        let result = bridge.request(agent: agent, bytes: fixture)
+    for (agent, match) in [(Agent.codex,"deny"),(.second,"allow"),(.claude,""),(customCodex,"allow")] {
+        let result = bridge.request(agentID: agent.id, bytes: fixture)
         let value = String(decoding: result ?? Data(), as: UTF8.self)
-        check(result != nil && (match.isEmpty ? value.isEmpty : value.contains(match)), "IPC " + agent.rawValue)
+        check(result != nil && (match.isEmpty ? value.isEmpty : value.contains(match)), "IPC " + agent.name)
     }
+    check(bridge.request(agentID: "unknown", bytes: fixture)?.isEmpty == true, "unknown account gets no decision")
     try? FileManager.default.removeItem(at: FileManager.default.temporaryDirectory.appendingPathComponent(name + ".sock"))
     exit(0)
 }

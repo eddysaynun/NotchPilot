@@ -21,14 +21,14 @@ public struct Approval: Identifiable {
     private let input: JSON
 
     public init?(agent: Agent, bytes: Data) {
-        guard let record = try? JSONSerialization.jsonObject(with: bytes) as? JSON,
+        guard agent.client.supportsApproval, let record = try? JSONSerialization.jsonObject(with: bytes) as? JSON,
               let event = record["hook_event_name"] as? String,
               let tool = record["tool_name"] as? String, !tool.isEmpty,
               let input = record["tool_input"] as? JSON,
               let data = try? JSONSerialization.data(withJSONObject: input, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]),
               let details = String(data: data, encoding: .utf8) else { return nil }
         if tool == "AskUserQuestion" {
-            guard agent == .claude, event == "PreToolUse", let items = input["questions"] as? [JSON],
+            guard agent.client == .claude, event == "PreToolUse", let items = input["questions"] as? [JSON],
                   let value = try? JSONSerialization.data(withJSONObject: items),
                   let list = try? JSONDecoder().decode([Question].self, from: value), !list.isEmpty,
                   Set(list.map(\.question)).count == list.count else { return nil }
@@ -65,14 +65,15 @@ public struct HookConfig {
     public let executable: String
     public init(agent: Agent, home: URL = FileManager.default.homeDirectoryForCurrentUser, executable: String) {
         self.agent = agent
-        url = home.appendingPathComponent(agent.settings)
+        url = agent.settings(in: home)
         self.executable = executable
     }
     private var command: String {
         let path = executable.replacingOccurrences(of: "'", with: "'\\''")
-        return "'\(path)' --hook '\(agent.rawValue)'"
+        let id = agent.id.replacingOccurrences(of: "'", with: "'\\''")
+        return "'\(path)' --hook '\(id)'"
     }
-    private var events: [String] { agent == .claude ? ["PermissionRequest", "PreToolUse"] : ["PermissionRequest"] }
+    private var events: [String] { agent.client == .claude ? ["PermissionRequest", "PreToolUse"] : ["PermissionRequest"] }
     private func owns(_ group: JSON) -> Bool {
         guard let list = group["hooks"] as? [JSON], list.count == 1 else { return false }
         return list.first?["command"] as? String == command
@@ -84,10 +85,11 @@ public struct HookConfig {
         return object
     }
     public var enabled: Bool {
-        guard let hooks = (try? read())?["hooks"] as? JSON else { return false }
+        guard agent.client.supportsApproval, let hooks = (try? read())?["hooks"] as? JSON else { return false }
         return (hooks["PermissionRequest"] as? [JSON] ?? []).contains(where: owns)
     }
     public func setEnabled(_ enabled: Bool) throws {
+        guard agent.client.supportsApproval else { throw CocoaError(.featureUnsupported) }
         let fm = FileManager.default
         var root = try read()
         var hooks = root["hooks"] as? JSON ?? [:]

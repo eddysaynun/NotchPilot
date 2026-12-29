@@ -1,27 +1,6 @@
 import SwiftUI
 import PilotCore
 
-struct AgentMark: View {
-    let agent: Agent
-    let tint: Color
-    var body: some View {
-        let symbol = agent == .codex ? "terminal.fill" : agent == .second ? "square.stack.3d.up.fill" : "sun.max.fill"
-        Image(systemName: symbol).resizable().scaledToFit().foregroundStyle(tint)
-    }
-}
-
-struct Avatar: View {
-    let agent: Agent
-    @Environment(\.palette) private var palette
-    var body: some View {
-        let color = palette.fg.opacity(0.80)
-        AgentMark(agent: agent, tint: color).frame(width: 18, height: 18).frame(width: 36, height: 36)
-            .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(color.opacity(0.11)))
-            .help(agent.rawValue)
-    }
-}
-
 struct Meter: View {
     let limit: Limit
     let agent: Agent
