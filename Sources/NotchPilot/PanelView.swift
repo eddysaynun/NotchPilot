@@ -150,9 +150,9 @@ struct PanelView: View {
 
     private var crown: some View {
         HStack(spacing: 0) {
-            HStack(spacing: 7) {
+            HStack(spacing: 5) {
                 let tint = model.attention > 0 ? amber : model.prefs.theme.signal
-                BrandMark(tint: tint).frame(width: 19, height: 19)
+                BrandMark(tint: tint).frame(width: 14, height: 14)
                 Text(productName).font(.system(size: 13, weight: .semibold, design: .rounded)).fixedSize()
             }.frame(maxWidth: .infinity)
             Color.clear.frame(width: model.gap)
@@ -259,6 +259,7 @@ struct Ring: View {
 struct SessionRow: View {
     @ObservedObject var model: Model
     let session: Session
+    @Environment(\.palette) private var palette
     @State private var over = false
 
     private var statusColor: Color {
@@ -282,8 +283,10 @@ struct SessionRow: View {
         let s = session
         HStack(spacing: 4) {
             Button { model.jump(s) } label: {
-                HStack(spacing: 12) {
-                    Avatar(agent: s.agent)
+                HStack(spacing: 10) {
+                    AgentMark(agent: s.agent, tint: palette.fg.opacity(0.8))
+                        .frame(width: 14, height: 14)
+                        .help(s.agent.rawValue)
                     VStack(alignment: .leading, spacing: 5) {
                         Text(model.hiddenText ? s.agent.rawValue : s.name).lineLimit(1).font(.system(size: 13, weight: .semibold, design: model.prefs.theme.type.design))
                         HStack(spacing: 6) {
@@ -310,7 +313,7 @@ struct SessionRow: View {
                     }.font(.system(size: 11, weight: .medium)).foregroundStyle(statusColor)
                         .padding(.horizontal, 9).frame(height: 22).fixedSize()
                         .background(statusColor.opacity(s.phase.live ? 0.105 : 0), in: Capsule())
-                }.contentShape(Rectangle())
+                }.frame(maxHeight: .infinity).contentShape(Rectangle())
             }
             TinyButton(icon: "chevron.right", name: "会话详情") { model.show(.details(s.id)) }
         }.padding(.leading, 9).padding(.trailing, 3).frame(height: 58)

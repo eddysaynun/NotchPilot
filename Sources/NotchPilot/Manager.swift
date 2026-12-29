@@ -80,6 +80,15 @@ struct ManagerView: View {
         }
     }
 
+    private func toolbarIcon(_ name: String) -> some View {
+        Image(systemName: name)
+            .resizable().scaledToFit()
+            .frame(width: 16, height: 16)
+            .foregroundStyle(palette.fg)
+            .frame(width: 28, height: 28)
+            .contentShape(Rectangle())
+    }
+
     private var navigation: some View {
         HStack(spacing: 8) {
             BrandMark(tint: accent).frame(width: 24, height: 24)
@@ -97,17 +106,19 @@ struct ManagerView: View {
                 }.buttonStyle(.plain).onHover { hover = $0 ? section : nil }
             }
             Spacer()
-            Button(action: model.refresh) {
-                Image(systemName: "arrow.clockwise").frame(width: 25, height: 28)
-            }.buttonStyle(.plain).help("刷新会话").disabled(model.refreshing)
-            Menu {
-                Button("关于 NotchPilot") { model.section = .about }
-                Button("诊断") { model.section = .diagnostics }
-                Divider()
-                Button("退出 NotchPilot") { NSApp.terminate(nil) }.keyboardShortcut("q")
-            } label: {
-                Image(systemName: "ellipsis.circle").frame(width: 24, height: 28)
-            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("更多")
+            HStack(spacing: 4) {
+                Button(action: model.refresh) {
+                    toolbarIcon("arrow.clockwise.circle")
+                }.buttonStyle(.plain).help("刷新会话").disabled(model.refreshing)
+                Menu {
+                    Button("关于 NotchPilot") { model.section = .about }
+                    Button("诊断") { model.section = .diagnostics }
+                    Divider()
+                    Button("退出 NotchPilot") { NSApp.terminate(nil) }.keyboardShortcut("q")
+                } label: {
+                    toolbarIcon("ellipsis.circle")
+                }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).help("更多")
+            }.tint(palette.fg)
         }
         .font(.system(size: 15))
         .padding(.horizontal, Self.leadingInset)
