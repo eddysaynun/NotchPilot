@@ -68,11 +68,13 @@ public struct HookConfig {
         url = agent.settings(in: home)
         self.executable = executable
     }
-    private var command: String {
+    private func invocation(_ option: String) -> String {
         let path = executable.replacingOccurrences(of: "'", with: "'\\''")
         let id = agent.id.replacingOccurrences(of: "'", with: "'\\''")
-        return "'\(path)' --hook '\(id)'"
+        return "'\(path)' \(option) '\(id)'"
     }
+    private var command: String { invocation("--hook") }
+    private var statusCommand: String { invocation("--claude-quota") }
     private var events: [String] { agent.client == .claude ? ["PermissionRequest", "PreToolUse"] : ["PermissionRequest"] }
     private func owns(_ group: JSON) -> Bool {
         guard let list = group["hooks"] as? [JSON], list.count == 1 else { return false }
@@ -88,9 +90,27 @@ public struct HookConfig {
         guard agent.client.supportsApproval, let hooks = (try? read())?["hooks"] as? JSON else { return false }
         return (hooks["PermissionRequest"] as? [JSON] ?? []).contains(where: owns)
     }
+    public var quotaEnabled: Bool {
+        guard agent.client == .claude, let line = (try? read())?["statusLine"] as? JSON else { return false }
+        return line["command"] as? String == statusCommand
+    }
+
+    public func setQuotaEnabled(_ enabled: Bool) throws {
+        guard agent.client == .claude else { throw CocoaError(.featureUnsupported) }
+        var root = try read()
+        if let existing = root["statusLine"] {
+            guard (existing as? JSON)?["command"] as? String == statusCommand else {
+                throw NSError(domain: "NotchPilot", code: 1, userInfo: [
+                    NSLocalizedDescriptionKey: "Claude Code 已配置其他状态栏，已保留原配置。"
+                ])
+            }
+        }
+        if enabled { root["statusLine"] = ["type": "command", "command": statusCommand] }
+        else { root.removeValue(forKey: "statusLine") }
+        try save(root)
+    }
     public func setEnabled(_ enabled: Bool) throws {
         guard agent.client.supportsApproval else { throw CocoaError(.featureUnsupported) }
-        let fm = FileManager.default
         var root = try read()
         var hooks = root["hooks"] as? JSON ?? [:]
         for event in events {
@@ -104,6 +124,10 @@ public struct HookConfig {
             if entries.isEmpty { hooks.removeValue(forKey: event) } else { hooks[event] = entries }
         }
         root["hooks"] = hooks
+        try save(root)
+    }
+    private func save(_ root: JSON) throws {
+        let fm = FileManager.default
         let data = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         if fm.fileExists(atPath: url.path) {

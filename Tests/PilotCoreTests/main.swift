@@ -70,6 +70,16 @@ func verifyFiles() throws {
     try config.setEnabled(false)
     let restored = try JSONSerialization.jsonObject(with: Data(contentsOf: config.url)) as! NSDictionary
     check(restored.isEqual(to: existing) && !config.enabled, "preserve unrelated hooks and settings")
+    try config.setQuotaEnabled(true)
+    check(config.quotaEnabled && !config.enabled, "Claude status line is separate from approvals")
+    try config.setEnabled(true)
+    try config.setQuotaEnabled(false)
+    check(!config.quotaEnabled && config.enabled, "removing quota sync preserves approvals")
+    try config.setEnabled(false)
+    let customStatus = try json(["statusLine": ["type": "command", "command": "custom-status"]])
+    try customStatus.write(to: config.url)
+    check((try? config.setQuotaEnabled(true)) == nil && (try? Data(contentsOf: config.url)) == customStatus,
+          "never replace an existing status line")
 
     let question: JSON = ["hook_event_name":"PreToolUse", "tool_name":"AskUserQuestion",
                           "tool_input": ["questions": [["question": "Which?", "options": [["label":"Swift"]]]]]]
@@ -162,6 +172,27 @@ func verifyPanelHover() {
     check(update(20, inside: false, open: true, hold: true) == nil && update(30, inside: false, open: true, hold: true) == nil, "manual pin and approvals stay open")
 }
 
+let claudeStatus = try JSONDecoder().decode(ClaudeQuota.self, from: json([
+    "session_id": "private", "rate_limits": ["five_hour": ["used_percentage": 28.5, "resets_at": 1800000000],
+                                             "seven_day": ["used_percentage": 64]]
+]))
+check(claudeStatus.limits.map(\.minutes) == [300, 10080] && claudeStatus.limits.first?.resets?.timeIntervalSince1970 == 1800000000,
+      "Claude status line quota windows and reset timestamp")
+let encodedStatus = try JSONEncoder().encode(claudeStatus)
+check(!String(decoding: encodedStatus, as: UTF8.self).contains("private"), "strip unrelated status data before IPC")
+let noStatus = try JSONDecoder().decode(ClaudeQuota.self, from: Data("{}".utf8))
+check(noStatus.limits.isEmpty, "missing subscription never reports zero usage")
+let hermesStatus = try JSONDecoder().decode(HermesQuota.self, from: json([
+    "windows": [
+        ["label": "Session", "used_percent": 0, "resets_at": "2026-12-30T11:00:00+00:00"],
+        ["label": "Current week", "used_percent": 75.5, "resets_at": "2026-12-31T11:00:00.123Z"],
+        ["label": "Opus week", "used_percent": 99], ["label": "API key quota", "used_percent": 40],
+        ["label": "Weekly", "used_percent": 51]
+    ]
+]))
+check(hermesStatus.limits.map(\.used) == [0, 75.5] && hermesStatus.limits.allSatisfy { $0.resets != nil },
+      "Hermes account windows exclude duplicates, model-specific limits and credit balances")
+
 verifyPanelHover()
 verifyQuotaCountdown()
 try verifyFiles()
@@ -186,10 +217,15 @@ let name = "pilot-check-\(getpid())"
 let bridge = Bridge(name: name)
 let fixture = try json(["hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":["command":"pwd"]])
 check(bridge.request(agentID: Agent.codex.id, bytes: fixture) == nil, "no server leaves default prompt intact")
-check(bridge.listen(agents: { Agent.defaults + [customCodex] }) { request, reply in
+let receivedQuota = DispatchSemaphore(value: 0)
+check(bridge.listen(agents: { Agent.defaults + [customCodex] }, quota: { agent, limits in
+    if agent == .claude && limits == claudeStatus.limits { receivedQuota.signal() }
+}) { request, reply in
     reply(request.agent == .claude ? nil : request.response(allow: request.agent == .second || request.agent == customCodex))
 }, "private test socket")
 DispatchQueue.global().async {
+    bridge.sendQuota(agentID: Agent.claude.id, quota: claudeStatus)
+    check(receivedQuota.wait(timeout: .now() + 1) == .success, "quota delivery without an approval prompt")
     for (agent, match) in [(Agent.codex,"deny"),(.second,"allow"),(.claude,""),(customCodex,"allow")] {
         let result = bridge.request(agentID: agent.id, bytes: fixture)
         let value = String(decoding: result ?? Data(), as: UTF8.self)

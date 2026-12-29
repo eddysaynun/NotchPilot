@@ -1,6 +1,15 @@
 import AppKit
 import PilotCore
 
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--claude-quota" {
+    let input = FileHandle.standardInput.readDataToEndOfFile()
+    if let quota = try? JSONDecoder().decode(ClaudeQuota.self, from: input), !quota.limits.isEmpty {
+        Bridge().sendQuota(agentID: CommandLine.arguments[2], quota: quota)
+        print(quota.limits.map { "\($0.shortWindow) \($0.used.rounded().formatted())%" }.joined(separator: " · "))
+    }
+    exit(0)
+}
+
 if CommandLine.arguments.dropFirst().first == "--hook" {
     let bridge = Bridge()
     var data = Data()

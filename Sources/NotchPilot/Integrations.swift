@@ -12,19 +12,7 @@ struct IntegrationsView: View {
         HStack {
             Text("接入管理").font(.system(size: 21, weight: .semibold))
             Spacer()
-            let accounts = model.prefs.agents.filter { $0.client == .codex }
-            if !accounts.isEmpty {
-                Picker("顶栏额度", selection: $model.prefs.quotaAccountID) {
-                    Text("自动").tag(nil as String?)
-                    ForEach(accounts) { agent in
-                        let paused = model.prefs.disabled.contains(agent.id)
-                        Text(agent.name + (paused ? "（已暂停）" : ""))
-                            .tag(Optional(agent.id)).disabled(paused)
-                    }
-                }
-                .pickerStyle(.menu).controlSize(.regular).frame(width: 210)
-                .help("优先显示所选账号的额度，暂无数据时自动显示其他账号")
-            }
+            if !model.prefs.agents.isEmpty { quotaMenu }
             Menu {
                 ForEach(Client.allCases, id: \.self) { client in
                     Button(client.rawValue + "…") { choose(client) }
@@ -88,6 +76,47 @@ struct IntegrationsView: View {
         }
     }
 
+    private var quotaMenu: some View {
+        let preferred = model.prefs.agents.first { $0.id == model.prefs.quotaAccountID }
+        let reports = model.usage
+        return HStack(spacing: 7) {
+            Text("顶栏额度")
+            Menu {
+                Button {
+                    model.prefs.quotaAccountID = nil
+                } label: {
+                    if preferred == nil { Label("自动", systemImage: "checkmark") } else { Text("自动") }
+                }
+                Divider()
+                ForEach(model.prefs.agents) { agent in
+                    let paused = model.prefs.disabled.contains(agent.id)
+                    let enabled = model.quotaEnabled(agent)
+                    let available = enabled || agent.client == .claude || agent.client == .hermes
+                    let limit = reports.first { $0.agent == agent }?.limits.first
+                    let status: String = {
+                        if paused { return "已暂停" }
+                        if !available { return "仅会话" }
+                        if !enabled { return "启用同步…" }
+                        if model.querying.contains(agent.id) { return "查询中" }
+                        if let error = model.quotaErrors[agent.id] { return error }
+                        if let limit { return (model.prefs.remaining ? "剩余 " : "已用 ") + model.prefs.percent(limit) }
+                        return "待同步"
+                    }()
+                    let title = agent.name + "   ·   " + status
+                    Button {
+                        guard enabled || model.changeQuotaSync(agent, enable: true) else { return }
+                        model.prefs.quotaAccountID = agent.id
+                    } label: {
+                        if preferred == agent { Label(title, systemImage: "checkmark") } else { Text(title) }
+                    }.disabled(paused || !available)
+                }
+            } label: {
+                Text(preferred?.name ?? "自动").lineLimit(1).truncationMode(.middle)
+            }.controlSize(.regular).frame(maxWidth: 175).fixedSize(horizontal: true, vertical: false)
+            .help("优先显示所选账号的额度，暂无数据时自动显示其他账号")
+        }
+    }
+
     private func accountRow(_ agent: Agent) -> some View {
         let enabled = !model.prefs.disabled.contains(agent.id)
         let connected = model.integrated.contains(agent)
@@ -126,6 +155,13 @@ struct IntegrationsView: View {
                 Text("—").foregroundStyle(.secondary).frame(width: 64).help("仅支持会话监控")
             }
             Menu {
+                if agent.client == .claude || agent.client == .hermes {
+                    let sync = model.quotaEnabled(agent)
+                    Button(sync ? "关闭额度同步…" : "启用额度同步…") {
+                        model.changeQuotaSync(agent, enable: !sync)
+                    }.disabled(!enabled && !sync)
+                    Divider()
+                }
                 Button("重命名…") { name = agent.name; renaming = agent }
                 Button("更换目录…") { choose(agent.client, replacing: agent) }
                 Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([agent.logs()]) }.disabled(!available)
@@ -166,7 +202,9 @@ struct IntegrationsView: View {
 private extension Model {
     func canDetach(_ agent: Agent) -> Bool {
         let alert = NSAlert()
-        if config(agent).enabled {
+        if config(agent).quotaEnabled {
+            alert.messageText = "请先关闭“\(agent.name)”的额度同步"
+        } else if config(agent).enabled {
             alert.messageText = "请先关闭“\(agent.name)”的审批接入"
         } else if requests.contains(where: { $0.agent.id == agent.id }) {
             alert.messageText = "请先处理“\(agent.name)”的待审批请求"

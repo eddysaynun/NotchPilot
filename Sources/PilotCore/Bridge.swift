@@ -64,6 +64,9 @@ public struct Bridge {
     }
 
     public func request(agentID: String, bytes: Data) -> Data? {
+        exchange(agentID: agentID, bytes: bytes, timeout: 58)
+    }
+    private func exchange(agentID: String, bytes: Data, timeout: Int) -> Data? {
         guard bytes.count <= maxBytes else { return nil }
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { return nil }
@@ -71,10 +74,16 @@ public struct Bridge {
         guard endpoint({ connect(fd, $0, $1) }) == 0, trusted(fd),
               sendAll(Data((agentID + "\n").utf8) + bytes, fd) else { return nil }
         shutdown(fd, SHUT_WR)
-        return readAll(fd, seconds: 58)
+        return readAll(fd, seconds: timeout)
     }
 
-    public func listen(agents: @escaping () -> [Agent], _ receive: @escaping (Approval, @escaping (Data?) -> Void) -> Void) -> Bool {
+    public func sendQuota(agentID: String, quota: ClaudeQuota) {
+        guard let data = try? JSONEncoder().encode(quota) else { return }
+        _ = exchange(agentID: "quota:" + agentID, bytes: data, timeout: 1)
+    }
+
+    public func listen(agents: @escaping () -> [Agent], quota: @escaping (Agent, [Limit]) -> Void = { _,_ in },
+                       _ receive: @escaping (Approval, @escaping (Data?) -> Void) -> Void) -> Bool {
         let server = socket(AF_UNIX, SOCK_STREAM, 0)
         guard server >= 0 else { return false }
         unlink(path)
@@ -93,6 +102,14 @@ public struct Bridge {
                     }
                     let id = String(decoding: data[..<sep], as: UTF8.self)
                     DispatchQueue.main.async {
+                        if id.hasPrefix("quota:") {
+                            defer { close(fd) }
+                            guard let agent = agents().first(where: { $0.client == .claude && $0.id == id.dropFirst(6) }),
+                                  let report = try? JSONDecoder().decode(ClaudeQuota.self, from: data.suffix(from: sep + 1))
+                            else { return }
+                            quota(agent, report.limits)
+                            return
+                        }
                         guard let agent = agents().first(where: { $0.id == id }),
                               let request = Approval(agent: agent, bytes: data.suffix(from: sep + 1)) else {
                             close(fd)

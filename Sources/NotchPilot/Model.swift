@@ -14,6 +14,11 @@ final class Model: ObservableObject {
     }
     @Published var candidates: [Agent] = []
     @Published var sessions: [Session] = []
+    @Published var quotaReports = [String: Session]()
+    @Published var claudeQuotas = Set<String>()
+    @Published var querying = Set<String>()
+    @Published var quotaErrors = [String: String]()
+    var nextQuery = [String: Date]()
     @Published var expanded = false
     @Published var pinned = false
     @Published var page = Page.list
@@ -74,7 +79,7 @@ final class Model: ObservableObject {
         }
     }
     var quotas: AccountQuotas {
-        AccountQuotas(monitored: prefs.monitored, sessions: sessions, preferredID: prefs.quotaAccountID)
+        AccountQuotas(monitored: prefs.monitored, sessions: sessions + quotaReports.values, preferredID: prefs.quotaAccountID)
     }
     var usage: [Session] { quotas.accounts }
     var headerQuotas: AccountQuotas? { prefs.footer ? quotas : nil }

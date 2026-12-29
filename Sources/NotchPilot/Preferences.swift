@@ -44,6 +44,7 @@ struct Preferences: Codable, Equatable {
     var rows = 3
     var footer = true
     var quotaAccountID: String?
+    var hermesQuotas: Set<String>?
     var remaining = false
     var hotkey = Hotkey.control
     var disabled = Set<String>()
@@ -57,6 +58,7 @@ struct Preferences: Codable, Equatable {
     mutating func replace(_ old: Agent?, with agent: Agent?) {
         var list = agents
         if let old, let index = list.firstIndex(of: old) {
+            if agent?.id != old.id { hermesQuotas?.remove(old.id) }
             if quotaAccountID == old.id { quotaAccountID = agent?.id }
             let paused = disabled.remove(old.id) != nil
             list.remove(at: index)
@@ -117,6 +119,8 @@ extension Model {
     func readServices() {
         discoverAccounts()
         integrated = Set(prefs.agents.filter { config($0).enabled })
+        claudeQuotas = Set(prefs.agents.filter { config($0).quotaEnabled }.map(\.id))
+        quotaReports = quotaReports.filter { quotaEnabled($0.value.agent) }
         startup = SMAppService.mainApp.status
     }
     func changeLogin(_ enable: Bool) {

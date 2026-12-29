@@ -63,7 +63,11 @@ final class Controller: NSObject, NSApplicationDelegate {
         model.menu = { [weak self] in self?.openManager(.display) }
         model.manage = { [weak self] in self?.openManager(.sessions) }
         model.apply = { [weak self] old in self?.apply(old) }
-        model.refresh = { [weak self] in self?.model.readServices(); self?.poll(force: true) }
+        model.refresh = { [weak self] in
+            self?.model.readServices()
+            self?.model.refreshHermes(force: true)
+            self?.poll(force: true)
+        }
         model.previewToast = { [weak self] phase in self?.testToast(phase) }
         model.dismissToast = { [weak self] in self?.nextNotice() }
         model.respond = { [weak self] id, data in self?.answer(id, data) }
@@ -85,7 +89,9 @@ final class Controller: NSObject, NSApplicationDelegate {
             if event.keyCode == 53, self?.model.expanded == true { self?.collapse(); return nil }
             return event
         }
-        model.bridgeReady = Bridge().listen(agents: { [weak self] in self?.model.prefs.agents ?? [] }) { [weak self] request, reply in
+        model.readServices()
+        model.bridgeReady = Bridge().listen(agents: { [weak self] in self?.model.prefs.agents ?? [] },
+                                           quota: { [weak self] in self?.model.recordQuota($0, limits: $1) }) { [weak self] request, reply in
             guard let self else { reply(nil); return }
             self.pending[request.id] = reply
             self.model.requests.append(request)
@@ -139,6 +145,10 @@ final class Controller: NSObject, NSApplicationDelegate {
     }
 
     private func poll(force: Bool = false) {
+        model.refreshHermes(force: false)
+        if model.quotaReports.values.contains(where: { $0.limitDate.timeIntervalSinceNow < -86400 }) {
+            model.quotaReports = model.quotaReports.filter { $0.value.limitDate.timeIntervalSinceNow >= -86400 }
+        }
         if force { model.refreshing = true }
         if polling {
             if force { refreshQueued = true }
@@ -221,9 +231,18 @@ final class Controller: NSObject, NSApplicationDelegate {
         if p.theme.mode != old.theme.mode { manager?.appearance = p.theme.mode.appearance }
         if p.hotkey != old.hotkey { registerKey() }
         if p.agents != old.agents { model.readServices() }
+        if p.hermesQuotas != old.hermesQuotas || p.monitored != old.monitored {
+            for agent in p.monitored where agent.client == .hermes {
+                if !old.monitored.contains(agent) || old.hermesQuotas?.contains(agent.id) != true {
+                    model.nextQuery[agent.id] = nil
+                }
+            }
+            model.refreshHermes(force: false)
+        }
         if p.monitored != old.monitored {
             previousScan = nil
             let retained = Set(p.monitored)
+            model.quotaReports = model.quotaReports.filter { retained.contains($0.value.agent) }
             model.sessions.removeAll { !retained.contains($0.agent) }
             if case .details(let id) = model.page, !model.sessions.contains(where: { $0.id == id }) {
                 model.page = .list
