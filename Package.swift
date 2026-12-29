@@ -10,6 +10,7 @@ let package = Package(
         .executableTarget(
             name: "NotchPilot",
             dependencies: ["PilotCore", .product(name: "Sparkle", package: "Sparkle")],
+            resources: [.copy("Sounds")],
             linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
         ),
         .executableTarget(name: "PilotChecks", dependencies: ["PilotCore"], path: "Tests/PilotCoreTests")

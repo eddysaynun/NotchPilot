@@ -1,11 +1,14 @@
 import Foundation
 
+public typealias StarredSessions = SessionMarks
+
 // A thread ID can itself contain project directories. Only an opaque token
 // is kept in preferences, scoped to an account that can be removed or renamed.
-public struct StarredSessions: Codable, Equatable {
+public struct SessionMarks: Codable, Equatable {
     private var tokens = [String: Set<String>]()
 
     public init() {}
+    public var count: Int { tokens.values.reduce(0) { $0 + $1.count } }
 
     public func contains(_ session: Session) -> Bool {
         tokens[session.agent.id]?.contains(session.token) == true

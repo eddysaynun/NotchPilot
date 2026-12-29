@@ -239,6 +239,8 @@ try verifySessionActions(customCodex)
 verifyAccountQuotas(customCodex)
 verifyNotices()
 verifyNotificationChanges()
+try verifyAlertSettings()
+verifyNoticeHistory()
 if CommandLine.arguments.contains("--live") {
     let now = Date()
     let monitor = Monitor()

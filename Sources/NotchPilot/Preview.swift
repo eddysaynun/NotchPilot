@@ -30,8 +30,8 @@ import PilotCore
         s.cwd = "/Projects/" + ["Atlas", "Ledger", "Atlas", "studio", "Ledger"][i]
         s.model = "gpt-5"
         s.prompt = ["搜索页需要支持按时间筛选，并保留上次使用的条件。", "补充导出空账单和跨月账单的测试。", "切换到深色模式时，导航栏文字看不清。", "同步更新本地启动步骤。", "按项目整理本周的提交。"][i]
-        s.reply = "筛选条件已经保存到本地，正在检查搜索页重新打开后的显示效果。"
-        if i == 3 { s.reply = "已更新安装步骤和常用命令示例。" }
+        s.reply = ["筛选条件已经保存到本地，正在检查搜索页重新打开后的显示效果。", "测试已覆盖空账单，正在检查跨月导出结果。",
+                   "检查深色模式时发现导航栏的文字对比度偏低。", "已更新安装步骤和常用命令示例。", "已按项目整理提交记录。"][i]
         s.context = 0.38
         let date = Date().addingTimeInterval(-Double(i * 95))
         if s.agent.client != .claude {
@@ -53,6 +53,7 @@ import PilotCore
     }
 
     model.prefs.stars.toggle(model.sessions[0])
+    model.prefs.muted.toggle(model.sessions[2])
     let test: JSON = ["hook_event_name": "PermissionRequest", "tool_name": "Bash", "cwd": "/Projects/Atlas",
                       "tool_input": ["command": "swift build", "description": "构建应用"]]
     let approval = Approval(agent: .codex, bytes: try JSONSerialization.data(withJSONObject: test))!
@@ -85,13 +86,32 @@ import PilotCore
     model.sessions[1].activity = "等待回答"
     model.sessions[2].title = String(repeating: "处理超长标题和路径", count: 15)
     try capture("sessions-small", ManagerView(model: model), size: CGSize(width: 740, height: 560), dark: false)
+    var query = SessionQuery()
+    query.text = "检查"
+    model.prefs.sessionOrder = .newest
+    try capture("search", SessionsView(model: model, query: .constant(query))
+        .environment(\.palette, light).environment(\.frost, model.prefs.theme.frost(false))
+        .background(light.bg), size: CGSize(width: 740, height: 495), dark: false)
+    model.section = .sound
+    model.prefs.sound = true
+    model.prefs.tones = .distinct
+    try capture("sound-distinct", ManagerView(model: model), size: CGSize(width: 840, height: 660), dark: false)
+    try capture("sound-chooser", SoundChooser(model: model, files: [], allowsDefault: true,
+                                               selection: .constant(PilotTone.drop.id)).environment(\.palette, light), dark: false)
+    model.prefs.tones[.stopped] = EventSounds.silent
+    model.prefs.chime = SoundLibrary.personalPrefix + "missing.wav"
+    try capture("sound-small", ManagerView(model: model), size: CGSize(width: 740, height: 560), dark: true)
+    model.prefs.chime = "Pop"
+    model.prefs.sound = false
     model.section = .notifications
-    model.prefs.pauseUntil = NoticePause.hour.end(from: Date())
+    model.prefs.quietHours.enabled = true
+    model.pauseEnd = NoticePause.hour.end(from: Date())
     model.prefs.notifyStarredOnly = true
     model.page = .list
     try capture("notifications-paused", ManagerView(model: model), size: CGSize(width: 840, height: 660))
+    try capture("notifications-full", ManagerView(model: model), size: CGSize(width: 800, height: 740), dark: false)
     try capture("list-paused", PanelView(model: model), size: model.size)
-    model.prefs.pauseUntil = nil
+    model.pauseEnd = nil
     model.requests = []
     model.prefs.quotaAccountID = Agent.codex.id
     model.prefs.quotas.window = .fiveHours
@@ -103,7 +123,10 @@ import PilotCore
     try capture("quota-warning", PanelView(model: model), size: model.size)
     let id = model.sessions[0].id
     try capture("inspector", SessionInspector(model: model, id: id).environment(\.palette, light), dark: false)
+    model.history.record(model.sessions)
+    try capture("history", RecentNotices(model: model).environment(\.palette, light), dark: false)
     model.prefs.privacy = true
+    try capture("history-private", RecentNotices(model: model).environment(\.palette, light), dark: false)
     try capture("inspector-private", SessionInspector(model: model, id: id).environment(\.palette, light), dark: false)
     model.page = .list
     try capture("list-private", PanelView(model: model), size: model.size)

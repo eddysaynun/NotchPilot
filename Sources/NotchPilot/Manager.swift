@@ -35,13 +35,13 @@ struct ManagerView: View {
     @ObservedObject var model: Model
     @Environment(\.colorScheme) private var scheme
     @State private var showingHelp = false
+    @State private var showingHistory = false
     @State private var sessionQuery = SessionQuery()
     @State private var hover: SectionID?
-    @State private var samplePhase = Phase.done
     private var dark: Bool { scheme == .dark }
     private var palette: Palette { model.prefs.theme.effective(dark) }
     private var accent: Color { palette.accent }
-    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.0" }
+    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.6.0" }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -63,7 +63,7 @@ struct ManagerView: View {
                             case .integrations: IntegrationsView(model: model)
                             case .notifications: notifications
                             case .display: display
-                            case .sound: sound
+                            case .sound: SoundSettings(model: model)
                             case .usage: usage
                             case .shortcuts: shortcuts
                             case .diagnostics: diagnostics
@@ -129,6 +129,10 @@ struct ManagerView: View {
             }
             Spacer()
             HStack(spacing: 4) {
+                Button { showingHistory.toggle() } label: {
+                    toolbarIcon("clock.arrow.circlepath")
+                }.buttonStyle(.plain).help("最近通知").accessibilityLabel("最近通知")
+                    .popover(isPresented: $showingHistory, arrowEdge: .bottom) { RecentNotices(model: model) }
                 Button(action: model.refresh) {
                     toolbarIcon("arrow.clockwise.circle")
                 }.buttonStyle(.plain).keyboardShortcut("r").help("刷新会话 (⌘R)").disabled(model.refreshing)
@@ -208,9 +212,9 @@ struct ManagerView: View {
             Row("bell", "显示面板通知") { Switch(label: "显示面板通知", value: $model.prefs.notify) }
             Divider()
             Row("bell.slash", "暂停任务通知") {
-                if let end = model.prefs.pauseLabel {
+                if let end = model.pauseLabel {
                     Text("至 " + end).foregroundStyle(.secondary)
-                    Button("立即恢复") { model.prefs.pauseUntil = nil }
+                    Button("立即恢复") { model.prefs.resumeNotifications() }
                 } else {
                     Menu("选择时长") {
                         ForEach(NoticePause.allCases, id: \.self) { option in
@@ -219,6 +223,18 @@ struct ManagerView: View {
                     }.frame(width: 112).disabled(!model.prefs.notify)
                 }
             }.help("暂停任务提醒和提示音，审批仍正常到达")
+            Divider()
+            Row("moon", "每日免打扰") {
+                if model.prefs.quietHours.enabled {
+                    if model.prefs.quietHours.start == model.prefs.quietHours.end {
+                        Text("起止时间相同，未生效").font(.caption).foregroundStyle(.orange)
+                    }
+                    quietTime("开始时间", minutes: $model.prefs.quietHours.start)
+                    Text("至").foregroundStyle(.secondary)
+                    quietTime("结束时间", minutes: $model.prefs.quietHours.end)
+                }
+                Switch(label: "每日免打扰", value: $model.prefs.quietHours.enabled)
+            }.disabled(!model.prefs.notify).help("每天按本地时间暂停任务通知和提示音，审批不受影响")
             Divider()
             Row("star", "仅提醒已关注会话") {
                 Switch(label: "仅提醒已关注会话", value: $model.prefs.notifyStarredOnly)
@@ -236,20 +252,45 @@ struct ManagerView: View {
             }.disabled(!model.prefs.notify || model.hiddenText)
         }
         GroupBoxView("通知事件") {
-            Row("checkmark.circle", "任务完成") { Switch(label: "任务完成", value: $model.prefs.done) }
+            notification(.done, enabled: $model.prefs.done)
             Divider()
-            Row("bubble.left", "等待回复") { Switch(label: "等待回复", value: $model.prefs.waiting) }
+            notification(.waiting, enabled: $model.prefs.waiting)
             Divider()
-            Row("stop.circle", "任务中断") { Switch(label: "任务中断", value: $model.prefs.stopped) }
+            notification(.failed, enabled: $model.prefs.failed)
             Divider()
-            Row("exclamationmark.triangle", "任务出错") { Switch(label: "任务出错", value: $model.prefs.failed) }
-        }.disabled(!model.prefs.notify)
-        HStack {
-            Picker("测试通知", selection: $samplePhase) {
-                ForEach([Phase.done, .waiting, .failed, .stopped], id: \.self) { Text($0.rawValue).tag($0) }
-            }.labelsHidden().frame(width: 100)
-            Button("发送测试通知") { model.previewToast(samplePhase) }
-        }.controlSize(.regular)
+            notification(.stopped, enabled: $model.prefs.stopped)
+        }
+        if model.prefs.muted.count > 0 {
+            GroupBoxView {
+                Row("bell.slash", "已静音 \(model.prefs.muted.count) 个会话") {
+                    Button("全部恢复") { model.prefs.muted = SessionMarks() }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func notification(_ phase: Phase, enabled: Binding<Bool>) -> some View {
+        if let label = AlertEvent(phase)?.label {
+            Row(label.icon, label.title) {
+                Button {
+                    model.previewToast(phase)
+                } label: {
+                    Image(systemName: "paperplane").frame(width: 28, height: 28).contentShape(Rectangle())
+                }.buttonStyle(.plain).help("发送测试通知").accessibilityLabel("发送" + label.title + "测试通知")
+                Switch(label: label.title, value: enabled).disabled(!model.prefs.notify)
+            }
+        }
+    }
+
+    // Edit only wall-clock minutes, independent of today's daylight-saving transition.
+    private func quietTime(_ label: String, minutes: Binding<Int>) -> some View {
+        DatePicker(label, selection: Binding(get: {
+            Date(timeIntervalSinceReferenceDate: Double(minutes.wrappedValue) * 60)
+        }, set: { date in
+            let value = Int(date.timeIntervalSinceReferenceDate / 60)
+            minutes.wrappedValue = (value % 1440 + 1440) % 1440
+        }), displayedComponents: .hourAndMinute)
+            .labelsHidden().environment(\.timeZone, .gmt).fixedSize()
     }
 
     @ViewBuilder private var display: some View {
@@ -276,33 +317,6 @@ struct ManagerView: View {
                     Text("优先刘海屏").tag(false)
                     Text("主显示器").tag(true)
                 }.labelsHidden().frame(width: 125)
-            }
-        }
-    }
-
-    @ViewBuilder private var sound: some View {
-        GroupBoxView {
-            Row("speaker.wave.2", "提醒音") { Switch(label: "提醒音", value: $model.prefs.sound) }
-            Divider()
-            Row("speaker", "音量") {
-                Slider(value: $model.prefs.volume, in: 0...1).frame(width: 153).accessibilityLabel("音量")
-                Text("\(Int((100 * model.prefs.volume).rounded()))%").monospacedDigit().frame(width: 42, alignment: .trailing)
-            }
-        }
-        GroupBoxView("系统音效") {
-            ForEach(["Pop","Glass","Tink","Ping","Purr","Submarine"], id: \.self) { name in
-                if name != "Pop" { Divider() }
-                Button {
-                    model.prefs.chime = name
-                    model.prefs.play(test: true)
-                } label: {
-                    HStack {
-                        Image(systemName: "checkmark").foregroundStyle(Color.accentColor).opacity(model.prefs.chime == name ? 1 : 0)
-                        Text(name)
-                        Spacer()
-                        Image(systemName: "play.circle").foregroundStyle(.secondary)
-                    }.frame(height: 42).contentShape(Rectangle())
-                }.buttonStyle(.plain).help("选择并试听")
             }
         }
     }
@@ -495,7 +509,7 @@ struct GroupBoxView<Content: View>: View {
     }
 }
 
-private struct Row<Content: View>: View {
+struct Row<Content: View>: View {
     let icon: String
     let title: String
     let subtitle: String

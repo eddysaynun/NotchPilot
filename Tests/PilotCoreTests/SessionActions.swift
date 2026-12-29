@@ -40,8 +40,9 @@ func verifySessionActions(_ account: Agent) throws {
     check(stars == StarredSessions(), "unstar removes unused account entry")
     stars.toggle(running)
     stars.toggle(focus)
+    check(stars.count == 2, "session mark count includes separate accounts")
     stars.removeAccount(account.id)
-    check(!stars.contains(focus) && stars.contains(running), "detach drops only the removed account's stars")
+    check(stars.count == 1 && !stars.contains(focus) && stars.contains(running), "detach drops only the removed account's stars")
     check(SessionField.allCases.compactMap { $0.value(in: focus, privacy: false) } == [focus.prompt, focus.reply, focus.cwd, thread],
           "only offer the displayed excerpts, folder and ID for copying")
     check(SessionField.allCases.allSatisfy { $0.value(in: focus, privacy: true) == nil },

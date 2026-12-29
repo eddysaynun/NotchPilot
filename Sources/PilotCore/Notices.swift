@@ -26,13 +26,14 @@ public struct Notices {
     public init() {}
 
     public static func changes(from previous: [Session], to sessions: [Session], since: Date?,
-                               now: Date, pausedUntil: Date?, allows: (Session) -> Bool) -> [Session] {
-        guard let since, (pausedUntil ?? .distantPast) <= now else { return [] }
+                               now: Date, pausedUntil: Date?, quietHours: QuietHours = QuietHours(),
+                               allows: (Session) -> Bool) -> [Session] {
+        guard let since, (pausedUntil ?? .distantPast) <= now, quietHours.activeEnd(at: now) == nil else { return [] }
         let prior = Dictionary(previous.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let cutoff = max(now.addingTimeInterval(-45), pausedUntil ?? .distantPast)
         return sessions.filter { current in
             let time = current.phaseDate ?? current.updated
-            guard time >= cutoff, allows(current) else { return false }
+            guard time >= cutoff, allows(current), quietHours.activeEnd(at: time) == nil else { return false }
             guard let old = prior[current.id] else { return time >= since }
             return time >= (old.phaseDate ?? .distantPast) &&
                 (current.phase != old.phase || current.phaseRevision > old.phaseRevision)

@@ -262,9 +262,9 @@ private struct PanelActions: View {
                 }.help("活跃会话")
             }
             Spacer(minLength: 4)
-            if model.prefs.notify, let end = model.prefs.pauseLabel {
+            if model.prefs.notify, let end = model.pauseLabel {
                 TinyButton(icon: "moon.fill", name: "任务通知暂停至 " + end + "，点击恢复",
-                           tint: amber) { model.prefs.pauseUntil = nil }
+                           tint: amber) { model.prefs.resumeNotifications() }
             }
             TinyButton(icon: model.prefs.sound ? "speaker.wave.2.fill" : "speaker.slash",
                        name: model.prefs.sound ? "关闭提示音" : "开启提示音") { model.prefs.sound.toggle() }
@@ -361,6 +361,10 @@ struct SessionRow: View {
                             if model.prefs.stars.contains(s) {
                                 Image(systemName: "star.fill").foregroundStyle(amber).font(.system(size: 10))
                                     .accessibilityLabel("已关注")
+                            }
+                            if model.prefs.muted.contains(s) {
+                                Image(systemName: "bell.slash.fill").foregroundStyle(soft).font(.system(size: 10))
+                                    .accessibilityLabel("已静音")
                             }
                             if !model.hiddenText && !s.cwd.isEmpty && s.displayTitle != s.project {
                                 Text(s.project).lineLimit(1).truncationMode(.middle).frame(maxWidth: 144, alignment: .leading).fixedSize(horizontal: true, vertical: false)

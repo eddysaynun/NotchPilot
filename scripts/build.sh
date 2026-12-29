@@ -17,6 +17,8 @@ swift scripts/icon.swift .build/NotchPilot.iconset
 iconutil -c icns .build/NotchPilot.iconset -o "$app/Contents/Resources/NotchPilot.icns"
 cp LICENSE "$app/Contents/Resources/LICENSE.txt"
 cp THIRD_PARTY_NOTICES.md "$app/Contents/Resources/"
+mkdir -p "$app/Contents/Resources/Sounds"
+cp Sources/NotchPilot/Sounds/*.wav "$app/Contents/Resources/Sounds/"
 cp .build/artifacts/sparkle/Sparkle/LICENSE "$app/Contents/Resources/Sparkle-LICENSE.txt"
 framework="$app/Contents/Frameworks/Sparkle.framework"
 mkdir -p "$(dirname "$framework")"

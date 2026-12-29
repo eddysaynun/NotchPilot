@@ -49,6 +49,8 @@ def test(work, server):
     contents.mkdir(parents=True)
     original = work / "expanded/NotchPilot.app/Contents"
     assert plistlib.loads((original / "Info.plist").read_bytes()) == base
+    for source in (ROOT / "Sources/NotchPilot/Sounds").glob("*.wav"):
+        assert (original / "Resources/Sounds" / source.name).read_bytes() == source.read_bytes()
     subprocess.run(
         ["ditto", original / "Frameworks", contents / "Frameworks"], check=True
     )

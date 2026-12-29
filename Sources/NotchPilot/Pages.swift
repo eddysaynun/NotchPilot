@@ -72,6 +72,7 @@ struct Detail: View {
                     let starred = model.prefs.stars.contains(s)
                     TinyButton(icon: starred ? "star.fill" : "star", name: starred ? "取消关注" : "关注会话",
                                tint: starred ? amber : soft) { model.prefs.stars.toggle(s) }
+                    SessionMute(model: model, session: s)
                     if !model.hiddenText {
                         TinyButton(icon: "folder", name: "在访达中打开") {
                             model.revealProject(s)

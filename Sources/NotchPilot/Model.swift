@@ -14,7 +14,15 @@ final class Model: ObservableObject {
         didSet { if section == .integrations && oldValue != section { discoverAccounts() } }
     }
     @Published var candidates: [Agent] = []
-    @Published var sessions: [Session] = []
+    @Published var sessions: [Session] = [] {
+        didSet {
+            guard !history.entries.isEmpty else { return }
+            var retained = history
+            retained.retainSessions(in: sessions)
+            if retained != history { history = retained }
+        }
+    }
+    @Published var history = NoticeHistory()
     @Published var logHealth = [String: LogHealth]()
     @Published var quotaReports = [String: Session]()
     @Published var claudeQuotas = Set<String>()
@@ -29,10 +37,12 @@ final class Model: ObservableObject {
     @Published var bar: CGFloat = 33
     @Published var toast: Session?
     @Published var requests: [Approval] = []
+    let player = AlertPlayer()
     let preview: Bool
     init(prefs: Preferences = .load(), preview: Bool = false) {
         self.prefs = prefs
         self.preview = preview
+        pauseEnd = prefs.quietHours.pauseEnd(at: Date(), manual: prefs.pauseUntil)
     }
     func discoverAccounts() {
         guard !preview && section == .integrations else { return }
@@ -57,6 +67,12 @@ final class Model: ObservableObject {
     var previewToast: (Phase) -> Void = { _ in }
     var dismissToast: () -> Void = {}
     @Published var queuedNotices = 0
+    @Published var pauseEnd: Date?
+    var pauseLabel: String? {
+        guard let pauseEnd else { return nil }
+        let style: DateFormatter.Style = Calendar.current.isDateInToday(pauseEnd) ? .none : .short
+        return DateFormatter.localizedString(from: pauseEnd, dateStyle: style, timeStyle: .short)
+    }
     var manage: () -> Void = {}
     var openApprovals: () -> Void = {}
     @Published var ready = false

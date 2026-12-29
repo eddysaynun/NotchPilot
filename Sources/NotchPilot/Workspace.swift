@@ -177,7 +177,7 @@ struct SessionsView: View {
                 .background(palette.fg.opacity(0.055), in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.accent.opacity(searching ? 0.55 : 0)))
                 .background { Button("") { searching = true }.keyboardShortcut("f").hidden() }
-                .help(model.hiddenText ? "搜索账号 (⌘F)" : "按会话、项目、账号、模型或 ID 搜索 (⌘F)")
+                .help(model.hiddenText ? "搜索账号 (⌘F)" : "搜索会话、回复、路径、账号、模型或 ID (⌘F)")
             Picker("账号", selection: $query.accountID) {
                 Text("所有账号").tag(String?.none)
                 ForEach(model.prefs.monitored) { a in Text(a.name).tag(Optional(a.id)) }
@@ -194,7 +194,8 @@ struct SessionsView: View {
     }
 
     var body: some View {
-        let results = query.results(in: model.sessions, privacy: model.hiddenText, stars: model.prefs.stars)
+        let results = query.results(in: model.sessions, privacy: model.hiddenText, stars: model.prefs.stars,
+                                    order: model.prefs.sessionOrder)
         VStack(spacing: 0) {
             Overview(model: model, query: $query, results: results).padding(.top, 9)
             toolbar(count: results.rows.count).frame(height: 68)
@@ -209,14 +210,16 @@ struct SessionsView: View {
                 Text("会话 / 项目").frame(maxWidth: .infinity, alignment: .leading)
                 Text("账号").frame(width: 112, alignment: .leading)
                 Text("状态").frame(width: 82, alignment: .leading)
-                Text("最后活动").frame(width: 84, alignment: .trailing)
+                sortButton
                 Color.clear.frame(width: 24)
             }.font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
                 .padding(.horizontal, 13).frame(height: 31).background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(results.rows) { s in
-                        WorkspaceRow(model: model, session: s) { selection = Selection(id: s.id) }
+                        WorkspaceRow(model: model, session: s, excerpt: results.excerpts[s.id]) {
+                            selection = Selection(id: s.id)
+                        }
                         Divider().padding(.horizontal, 13)
                     }
                     if results.rows.isEmpty { emptyState.padding(.top, 50) }
@@ -226,6 +229,20 @@ struct SessionsView: View {
             .sheet(item: $selection) { selected in
                 SessionInspector(model: model, id: selected.id)
             }
+    }
+
+    private var sortButton: some View {
+        let order = model.prefs.sessionOrder
+        let icon = order == .priority ? "arrow.up.arrow.down" : order == .newest ? "arrow.down" : "arrow.up"
+        let action = order == .priority ? "最近活动优先" : order == .newest ? "最早活动优先" : "恢复默认排序"
+        return Button {
+            model.prefs.sessionOrder = order == .priority ? .newest : order == .newest ? .oldest : .priority
+        } label: {
+            HStack(spacing: 4) {
+                Text("最后活动")
+                Image(systemName: icon).font(.system(size: 9, weight: .semibold))
+            }.frame(width: 84, height: 26, alignment: .trailing).contentShape(Rectangle())
+        }.buttonStyle(.plain).help(action).accessibilityLabel(action)
     }
 
     @ViewBuilder private var emptyState: some View {
@@ -256,6 +273,7 @@ struct SessionsView: View {
 private struct WorkspaceRow: View {
     @ObservedObject var model: Model
     let session: Session
+    let excerpt: String?
     let showDetails: () -> Void
     @Environment(\.palette) private var palette
     @State private var hovered = false
@@ -269,10 +287,17 @@ private struct WorkspaceRow: View {
             Button { model.jump(s) } label: {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 5) {
-                        Text(model.hiddenText ? "会话 " + s.privateLabel : s.displayTitle)
-                            .fontWeight(.medium).lineLimit(1)
+                        HStack(spacing: 5) {
+                            if model.prefs.muted.contains(s) {
+                                Image(systemName: "bell.slash.fill").font(.caption).foregroundStyle(.secondary)
+                                    .accessibilityLabel("已静音")
+                            }
+                            Text(model.hiddenText ? "会话 " + s.privateLabel : s.displayTitle)
+                                .fontWeight(.medium).lineLimit(1)
+                        }
                         if !model.hiddenText {
-                            Text(s.project).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                            Text(verbatim: excerpt ?? s.project).font(.caption).foregroundStyle(.secondary)
+                                .lineLimit(1).truncationMode(excerpt == nil ? .middle : .tail)
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     Text(s.agent.name).lineLimit(1).help(s.agent.name)

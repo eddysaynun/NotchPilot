@@ -18,10 +18,14 @@ struct Preferences: Codable, Equatable {
         get { starsOnly == true }
         set { starsOnly = newValue }
     }
-    var pauseLabel: String? {
-        guard let pauseUntil else { return nil }
-        let style: DateFormatter.Style = Calendar.current.isDateInToday(pauseUntil) ? .none : .short
-        return DateFormatter.localizedString(from: pauseUntil, dateStyle: style, timeStyle: .short)
+    private var schedule: QuietHours?
+    var quietHours: QuietHours {
+        get { schedule ?? QuietHours() }
+        set { schedule = newValue }
+    }
+    mutating func resumeNotifications(at now: Date = Date()) {
+        pauseUntil = nil
+        schedule?.resume(at: now)
     }
     var done = true
     var waiting = true
@@ -41,6 +45,11 @@ struct Preferences: Codable, Equatable {
     var sound = false
     var chime = "Pop"
     var volume = 0.5
+    private var eventSounds: EventSounds?
+    var tones: EventSounds {
+        get { eventSounds ?? EventSounds() }
+        set { eventSounds = newValue }
+    }
     var animate = true
     private var appearance: Theme?
     var theme: Theme {
@@ -63,10 +72,20 @@ struct Preferences: Codable, Equatable {
         set { quotaDisplay = newValue }
     }
     var hotkey = Hotkey.control
-    private var favorites: StarredSessions?
-    var stars: StarredSessions {
-        get { favorites ?? StarredSessions() }
+    private var ordering: SessionQuery.Order?
+    var sessionOrder: SessionQuery.Order {
+        get { ordering ?? .priority }
+        set { ordering = newValue }
+    }
+    private var favorites: SessionMarks?
+    var stars: SessionMarks {
+        get { favorites ?? SessionMarks() }
         set { favorites = newValue }
+    }
+    private var mutedSessions: SessionMarks?
+    var muted: SessionMarks {
+        get { mutedSessions ?? SessionMarks() }
+        set { mutedSessions = newValue }
     }
     var disabled = Set<String>()
     private var sources: [Agent]?
@@ -82,6 +101,7 @@ struct Preferences: Codable, Equatable {
             if agent?.id != old.id {
                 hermesQuotas?.remove(old.id)
                 favorites?.removeAccount(old.id)
+                mutedSessions?.removeAccount(old.id)
             }
             if quotaAccountID == old.id { quotaAccountID = agent?.id }
             let paused = disabled.remove(old.id) != nil
@@ -121,14 +141,8 @@ struct Preferences: Codable, Equatable {
         return values
     }
 
-    func play(test: Bool = false) {
-        guard sound || test, let tone = NSSound(named: chime) else { return }
-        tone.stop()
-        tone.volume = Float(volume)
-        tone.play()
-    }
     func shouldNotify(_ session: Session) -> Bool {
-        guard notify, !notifyStarredOnly || stars.contains(session) else { return false }
+        guard notify, !muted.contains(session), !notifyStarredOnly || stars.contains(session) else { return false }
         let phase = session.phase
         return (phase == .done && done) || (phase == .waiting && waiting) || (phase == .failed && failed) || (phase == .stopped && stopped)
     }

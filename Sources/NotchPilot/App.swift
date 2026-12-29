@@ -123,7 +123,11 @@ final class Controller: NSObject, NSApplicationDelegate {
             if !self.model.hiddenText && self.model.requests.count == 1 {
                 self.expand(page: .approvals)
             }
-            self.model.prefs.play()
+            let prefs = self.model.prefs
+            if prefs.sound {
+                self.model.player.play(prefs.tones.tone(for: .approval, default: prefs.chime),
+                                       volume: prefs.volume, source: .approval)
+            }
             DispatchQueue.main.asyncAfter(deadline: .now() + 55) { self.answer(request.id, nil) }
         }
         poll(force: true)
@@ -185,8 +189,24 @@ final class Controller: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func updatePause(at now: Date) {
+        let prefs = model.prefs
+        let end = prefs.quietHours.pauseEnd(at: now, manual: prefs.pauseUntil)
+        guard end != model.pauseEnd else { return }
+        if let previous = model.pauseEnd, end == nil { resumedAt = min(previous, now) }
+        model.pauseEnd = end
+        if end != nil {
+            if model.player.source == .task { model.player.stop() }
+            clearNotices()
+            layout()
+        }
+        updateStatusIcon()
+    }
+
     private func poll(force: Bool = false) {
-        if let end = model.prefs.pauseUntil, end <= Date() { model.prefs.pauseUntil = nil }
+        let now = Date()
+        if let end = model.prefs.pauseUntil, end <= now { model.prefs.pauseUntil = nil }
+        updatePause(at: now)
         model.refreshHermes(force: false)
         if model.quotaReports.values.contains(where: { $0.limitDate.timeIntervalSinceNow < -86400 }) {
             model.quotaReports = model.quotaReports.filter { $0.value.limitDate.timeIntervalSinceNow >= -86400 }
@@ -229,9 +249,13 @@ final class Controller: NSObject, NSApplicationDelegate {
         guard model.ready, model.prefs.notify else { return }
         let prefs = model.prefs
         let changed = Notices.changes(from: previous, to: sessions, since: since, now: Date(),
-                                      pausedUntil: prefs.pauseUntil ?? resumedAt, allows: prefs.shouldNotify)
+                                      pausedUntil: model.pauseEnd ?? resumedAt, quietHours: prefs.quietHours,
+                                      allows: prefs.shouldNotify)
         if !changed.isEmpty {
-            prefs.play()
+            model.history.record(changed)
+            if prefs.sound {
+                model.player.play(prefs.tones.tone(for: changed, default: prefs.chime), volume: prefs.volume)
+            }
             if !model.expanded { notices.append(changed, seconds: prefs.seconds, now: uptime) }
         }
         reconcileNotices()
@@ -279,13 +303,18 @@ final class Controller: NSObject, NSApplicationDelegate {
         case .stopped: session.activity = "已停止执行构建命令"
         default: session.reply = "构建成功，所有检查通过"
         }
-        model.prefs.play()
+        let prefs = model.prefs
+        if prefs.sound, let event = AlertEvent(phase) {
+            model.player.play(prefs.tones.tone(for: event, default: prefs.chime), volume: prefs.volume)
+        }
         notices.append([session], seconds: model.prefs.seconds, now: uptime)
         syncNotice()
     }
 
     private func apply(_ old: Preferences) {
         let p = model.prefs
+        if !p.sound && old.sound { model.player.stop() }
+        if p.volume != old.volume { model.player.adjustVolume(p.volume) }
         if p.theme.mode != old.theme.mode { manager?.appearance = p.theme.mode.appearance }
         if p.hotkey != old.hotkey { registerKey() }
         if p.agents != old.agents { model.readServices() }
@@ -309,12 +338,13 @@ final class Controller: NSObject, NSApplicationDelegate {
             clearNotices()
             poll(force: true)
         }
-        if old.pauseUntil != p.pauseUntil || old.notify != p.notify {
-            if let end = old.pauseUntil, p.pauseUntil == nil { resumedAt = min(Date(), end) }
-            if p.notify && !old.notify { resumedAt = Date() }
+        if old.pauseUntil != p.pauseUntil || old.quietHours != p.quietHours { updatePause(at: Date()) }
+        if old.notify != p.notify {
+            if p.notify { resumedAt = Date() }
+            else if model.player.source == .task { model.player.stop() }
             updateStatusIcon()
         }
-        if !p.notify || p.pauseUntil != nil { clearNotices() }
+        if !p.notify || model.pauseEnd != nil { clearNotices() }
         else { reconcileNotices() }
         if p.seconds != old.seconds { notices.restart(seconds: p.seconds, now: uptime) }
         if p.privacy && !old.privacy && model.page == .approvals { model.show(.list) }
@@ -429,7 +459,7 @@ final class Controller: NSObject, NSApplicationDelegate {
     }
 
     private func updateStatusIcon() {
-        let pause = model.prefs.notify ? model.prefs.pauseLabel : nil
+        let pause = model.prefs.notify ? model.pauseLabel : nil
         let symbol = pause == nil ? "location.north.circle" : "bell.slash.circle"
         item.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "NotchPilot")
         item.button?.toolTip = "NotchPilot · " + (pause.map { "任务通知暂停至 " + $0 } ?? "打开工作台")
@@ -456,7 +486,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         add("隐藏会话内容", "privacy").state = model.hiddenText ? .on : .off
         if model.prefs.notify {
-            if let end = model.prefs.pauseLabel {
+            if let end = model.pauseLabel {
                 add("恢复任务通知（已暂停至 " + end + "）", "resume")
             } else {
                 let submenu = NSMenu()
@@ -481,7 +511,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         case "toggle": toggle()
         case "refresh": model.refresh()
         case "privacy": model.prefs.privacy.toggle()
-        case "resume": model.prefs.pauseUntil = nil
+        case "resume": model.prefs.resumeNotifications()
         case "updates":
             openManager(.about)
             model.updates.check()

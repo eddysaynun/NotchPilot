@@ -54,6 +54,38 @@ func verifySessionQuery() throws {
         check(!snapshot().rows.isEmpty && snapshot(true).rows.isEmpty && snapshot(true).activity.isEmpty,
               "privacy mode keeps hidden fields out of search: " + term)
     }
+    var detail = failed
+    detail.cwd = "/Users/test/unique-folder/Atlas"
+    detail.reply = String(repeating: "处理结果 ", count: 80) + "🎉 BuildFinished\nOK"
+    query.text = "atlas buildfinished"
+    let hit = query.results(in: [detail, done], privacy: false)
+    check(hit.rows == [detail] && hit.excerpts[detail.id]?.contains("🎉 BuildFinished OK") == true &&
+          hit.excerpts[detail.id]!.count < 90, "show a short single-line excerpt for a hit inside a long reply")
+    query.text = ".*"
+    check(query.results(in: [detail], privacy: false).rows.isEmpty, "long replies treat search syntax as literal text")
+    detail.reply += " \\w+.*🚀"
+    query.text = "\\w+.*🚀"
+    check(query.results(in: [detail], privacy: false).excerpts[detail.id]?.contains("\\w+.*🚀") == true,
+          "search matches punctuation and emoji in long replies")
+    detail.prompt = "# Files mentioned in this message: hidden-attachment # My request: 需要中文搜索"
+    query.text = "hidden-attachment"
+    check(query.results(in: [detail], privacy: false).rows.isEmpty, "attachment preambles remain outside the searchable prompt")
+    query.text = "中文搜索 codex"
+    check(query.results(in: [detail], privacy: false).rows == [detail], "Chinese prompt plus a second term in the account")
+    query.text = "unique-folder"
+    check(query.results(in: [detail], privacy: false).excerpts[detail.id]?.hasPrefix("路径") == true,
+          "match a parent directory, not just the project basename")
+    for term in ["unique-folder", "buildfinished"] {
+        query.text = term
+        let hidden = query.results(in: [detail], privacy: true)
+        check(hidden.rows.isEmpty && hidden.excerpts.isEmpty && hidden.counts.isEmpty && hidden.activity.isEmpty,
+              "privacy mode hides reply and full-path matches including chart counts")
+    }
+    query.text = ""
+    let latest = query.results(in: sessions, privacy: false, order: .newest)
+    let earliest = query.results(in: sessions, privacy: false, order: .oldest)
+    check(latest.rows == [a, b, waiting, failed, done] && earliest.rows == [done, failed, a, b, waiting] &&
+          latest.activity == earliest.activity && latest.counts == earliest.counts, "time sorting is stable and does not change counts")
     query.text = "codex b"
     check(snapshot(true).rows == [failed], "privacy permits searching account names")
     query.text = "  \t "

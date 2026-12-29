@@ -16,6 +16,8 @@ struct SessionMenu: View {
         let starred = model.prefs.stars.contains(session)
         Button("会话详情", action: showDetails)
         Button(starred ? "取消关注" : "关注会话") { model.prefs.stars.toggle(session) }
+        let muted = model.prefs.muted.contains(session)
+        Button(muted ? "恢复会话通知" : "静音此会话") { model.prefs.muted.toggle(session) }
         if !model.hiddenText {
             Divider()
             SessionCopyActions(model: model, session: session)
@@ -56,6 +58,21 @@ struct SessionStar: View {
     }
 }
 
+struct SessionMute: View {
+    @ObservedObject var model: Model
+    let session: Session
+
+    var body: some View {
+        let muted = model.prefs.muted.contains(session)
+        let label = muted ? "恢复会话通知" : "静音此会话"
+        Button { model.prefs.muted.toggle(session) } label: {
+            Image(systemName: muted ? "bell.slash.fill" : "bell")
+                .foregroundStyle(muted ? Color.orange : .secondary)
+                .frame(width: 24, height: 26).contentShape(Rectangle())
+        }.buttonStyle(.plain).help(label).accessibilityLabel(label)
+    }
+}
+
 struct SessionInspector: View {
     @ObservedObject var model: Model
     let id: String
@@ -68,6 +85,7 @@ struct SessionInspector: View {
             HStack(spacing: 8) {
                 if let s = session {
                     SessionStar(model: model, session: s)
+                    SessionMute(model: model, session: s)
                     Text(model.hiddenText ? "会话 " + s.privateLabel : s.displayTitle)
                         .font(.system(size: 17, weight: .semibold)).lineLimit(1)
                 }

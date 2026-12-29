@@ -106,13 +106,18 @@ public struct Session: Identifiable, Equatable {
     public var desktop = true
     public var name: String { !title.isEmpty ? title : (prompt.isEmpty ? project : prompt) }
 
+    var requestText: String {
+        guard prompt.utf8.contains(UInt8(ascii: "#")),
+              let marker = prompt.range(of: "# My request:", options: [.backwards, .literal]) else { return prompt }
+        return String(prompt[marker.upperBound...])
+    }
     public var promptPreview: String {
-        let text = prompt.components(separatedBy: "# My request:").last ?? prompt
-        return text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        requestText.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
     public var displayTitle: String {
         if !title.isEmpty && !title.hasPrefix("# Files mentioned") { return title }
-        return promptPreview.isEmpty ? project : promptPreview
+        let preview = promptPreview
+        return preview.isEmpty ? project : preview
     }
 
     public init(agent: Agent, thread: String) {
