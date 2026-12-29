@@ -19,7 +19,7 @@ import PilotCore
         let date = Date().addingTimeInterval(-Double(i * 95))
         if s.agent.client != .claude {
             let limit: JSON = ["used_percent": s.agent == .codex ? 23.0 : 47.0, "window_minutes": 10080,
-                               "resets_at": Date().addingTimeInterval(7200).timeIntervalSince1970]
+                               "resets_at": Date().addingTimeInterval(s.agent == .codex ? 588600 : 20430).timeIntervalSince1970]
             let event: JSON = ["type": "token_count", "rate_limits": ["primary": limit]]
             s.ingest(["type": "event_msg", "payload": event], at: date)
         }

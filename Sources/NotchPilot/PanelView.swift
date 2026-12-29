@@ -146,18 +146,9 @@ struct PanelView: View {
             Group {
                 if model.showsQuota {
                     Button { model.show(.quota) } label: {
-                        HStack(spacing: 10) {
-                            ForEach(model.usage.prefix(2)) { session in
-                                if let limit = session.limits.first {
-                                    HStack(spacing: 4) {
-                                        Text(session.agent.name).foregroundStyle(soft).lineLimit(1)
-                                            .minimumScaleFactor(0.8).truncationMode(.middle)
-                                        Text(model.prefs.percent(limit)).monospacedDigit().fixedSize()
-                                            .foregroundStyle(limit.used >= 95 ? amber : model.prefs.theme.signal)
-                                    }.font(.system(size: 11, weight: .semibold))
-                                }
-                            }
-                        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).contentShape(Rectangle())
+                        QuotaHeader(sessions: Array(model.usage.prefix(2)), prefs: model.prefs)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                     }.help(model.prefs.quotaTitle + " · 查看所有账号")
                 } else {
                     HStack(spacing: 5) {
@@ -233,6 +224,42 @@ struct PanelView: View {
                 }.scrollBounceBehavior(.basedOnSize)
             }
         }.padding(.bottom, PanelMetrics.bottom)
+    }
+}
+
+private struct QuotaHeader: View {
+    let sessions: [Session]
+    let prefs: Preferences
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { clock in
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    entries(at: clock.date)
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    entries(at: clock.date)
+                }.font(.system(size: 10)).minimumScaleFactor(0.9)
+            }
+            .font(.system(size: 11)).lineLimit(1).monospacedDigit()
+        }
+    }
+
+    @ViewBuilder private func entries(at now: Date) -> some View {
+        ForEach(sessions) { session in
+            if let limit = session.limits.first {
+                HStack(spacing: 4) {
+                    Text(session.agent.name)
+                        .fontWeight(.semibold).truncationMode(.middle)
+                    Text(limit.shortWindow).foregroundStyle(soft).fixedSize()
+                    Text(prefs.percent(limit)).fontWeight(.bold).fixedSize()
+                        .foregroundStyle(limit.used >= 95 ? amber : prefs.theme.signal)
+                    if let countdown = limit.resetCountdown(at: now) {
+                        Text(countdown).foregroundStyle(soft).fixedSize()
+                    }
+                }.accessibilityElement(children: .combine)
+            }
+        }
     }
 }
 

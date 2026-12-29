@@ -11,6 +11,27 @@ public struct Limit: Equatable {
     public let used: Double
     public let minutes: Int
     public let resets: Date?
+    public var shortWindow: String {
+        if minutes.isMultiple(of: 1440) { return "\(minutes / 1440)d" }
+        if minutes.isMultiple(of: 60) { return "\(minutes / 60)h" }
+        return "\(minutes)m"
+    }
+
+    public func resetCountdown(at now: Date) -> String? {
+        guard let resets else { return nil }
+        let interval = resets.timeIntervalSince(now)
+        guard interval > 0 else { return "待同步" }
+        guard let whole = Int(exactly: interval.rounded(.down)) else { return nil }
+        let seconds = max(1, whole)
+        func pair(_ large: Int, _ unit: String, _ small: Int, _ suffix: String) -> String {
+            "\(large)\(unit)" + (small == 0 ? "" : "\(small)\(suffix)")
+        }
+        if seconds >= 86400 { return pair(seconds / 86400, "d", seconds / 3600 % 24, "h") }
+        if seconds >= 3600 { return pair(seconds / 3600, "h", seconds / 60 % 60, "m") }
+        if seconds >= 60 { return "\(seconds / 60)m" }
+        return "\(seconds)s"
+    }
+
     public var label: String {
         if minutes == 10080 { return "本周" }
         if minutes % 60 == 0 { return "\(minutes / 60) 小时" }

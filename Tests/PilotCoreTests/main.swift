@@ -79,6 +79,29 @@ func verifyFiles() throws {
     check(request.response(allow: true) == nil && answer != nil && String(decoding: answer!, as: UTF8.self).contains("answers"), "require explicit answers")
 }
 
+func verifyQuotaCountdown() {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    func limit(_ seconds: Double?, minutes: Int = 10080) -> Limit {
+        var primary: JSON = ["used_percent": 19.0, "window_minutes": minutes]
+        if let seconds { primary["resets_at"] = now.timeIntervalSince1970 + seconds }
+        var session = Session(agent: .codex, thread: "quota")
+        let payload: JSON = ["type": "token_count", "rate_limits": ["primary": primary]]
+        session.ingest(["type": "event_msg", "payload": payload], at: now)
+        return session.limits[0]
+    }
+    check(limit(nil).shortWindow == "7d" && limit(nil, minutes: 300).shortWindow == "5h" &&
+          limit(nil, minutes: 30).shortWindow == "30m", "quota window labels")
+    let week = limit(6 * 86400 + 19 * 3600)
+    check(week.resetCountdown(at: now) == "6d19h", "quota reset days and hours")
+    check(limit(86400).resetCountdown(at: now) == "1d" && limit(86399).resetCountdown(at: now) == "23h59m", "quota reset day boundary")
+    check(limit(20400).resetCountdown(at: now) == "5h40m" && limit(60).resetCountdown(at: now) == "1m", "quota reset hours and minutes")
+    let last = limit(59)
+    check(last.resetCountdown(at: now) == "59s" && last.resetCountdown(at: now.addingTimeInterval(58.8)) == "1s", "quota final minute")
+    check(last.resetCountdown(at: now.addingTimeInterval(59)) == "待同步" && limit(-60).resetCountdown(at: now) == "待同步", "expired quota awaits new report")
+    check(limit(nil).resetCountdown(at: now) == nil, "no countdown without a reset date")
+}
+
+verifyQuotaCountdown()
 try verifyFiles()
 let customCodex = try verifyProfiles()
 verifyNotices()
