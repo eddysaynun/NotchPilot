@@ -142,46 +142,52 @@ struct PanelView: View {
     }
 
     private var crown: some View {
-        HStack(spacing: 0) {
+        let quotas = model.headerQuotas
+        return HStack(spacing: 0) {
             Group {
-                if model.showsQuota {
-                    Button { model.show(.quota) } label: {
-                        QuotaHeader(sessions: Array(model.usage.prefix(2)), prefs: model.prefs)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                    }.help(model.prefs.quotaTitle + " · 查看所有账号")
+                if let first = quotas?.leading {
+                    quotaButton(first, alignment: .leading)
                 } else {
                     HStack(spacing: 5) {
                         BrandMark(tint: model.prefs.theme.signal).frame(width: 14, height: 14)
                         Text(productName).font(.system(size: 13, weight: .semibold, design: .rounded))
                     }
                 }
-            }.frame(maxWidth: .infinity, alignment: .leading)
+            }.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             Color.clear.frame(width: model.gap)
-            HStack(spacing: 3) {
-                if model.attention > 0 {
-                    Button {
-                        if !model.requests.isEmpty { model.show(.approvals) }
-                        else if let s = model.active.first(where: { $0.phase == .waiting }) { model.jump(s) }
-                    } label: {
-                        HStack(spacing: 4) { Image(systemName: "bell.fill"); Text("\(model.attention)") }
-                            .foregroundStyle(amber).font(.system(size: 12, weight: .semibold))
-                    }
-                } else {
-                    HStack(spacing: 4) {
-                        Wave(live: model.prefs.animate && !model.active.isEmpty, tint: model.active.isEmpty ? soft : .white)
-                            .scaleEffect(0.62).frame(width: 16)
-                        Text("\(model.active.count)").monospacedDigit().fontWeight(.semibold)
-                    }.help("活跃会话")
+            if let quotas, let second = quotas.trailing {
+                quotaButton(second, alignment: .trailing, more: quotas.additional.count, warning: quotas.additionalWarning)
+            } else {
+                PanelActions(model: model).frame(minWidth: 0, maxWidth: .infinity)
+            }
+        }.padding(.leading, 32).padding(.trailing, quotas?.trailing != nil ? 32 : 26)
+    }
+
+    @ViewBuilder private func quotaButton(_ session: Session, alignment: Alignment, more: Int = 0, warning: Bool = false) -> some View {
+        if let limit = session.limits.first {
+            Button { model.show(.quota) } label: {
+                TimelineView(.periodic(from: .now, by: 1)) { clock in
+                    HStack(spacing: more > 0 ? 3 : 5) {
+                        Text(session.agent.name).fontWeight(.semibold).minimumScaleFactor(0.9).truncationMode(.middle)
+                        Text(limit.shortWindow).foregroundStyle(soft).fixedSize()
+                        Text(model.prefs.percent(limit)).fontWeight(.bold).fixedSize()
+                            .foregroundStyle(limit.isNearLimit ? amber : model.prefs.theme.signal)
+                        if let countdown = limit.resetCountdown(at: clock.date) {
+                            Text(countdown).foregroundStyle(soft).fixedSize()
+                        }
+                        if more > 0 {
+                            Text("+\(more)").font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(warning ? amber : .white)
+                                .padding(.horizontal, 4).padding(.vertical, 1)
+                                .background(.white.opacity(0.13), in: Capsule()).fixedSize()
+                                .accessibilityLabel("另有 \(more) 个额度账号")
+                        }
+                    }.font(.system(size: 11)).monospacedDigit().lineLimit(1)
                 }
-                Spacer(minLength: 4)
-                TinyButton(icon: model.prefs.sound ? "speaker.wave.2.fill" : "speaker.slash",
-                           name: model.prefs.sound ? "关闭提示音" : "开启提示音") { model.prefs.sound.toggle() }
-                TinyButton(icon: model.pinned ? "pin.fill" : "pin", name: "固定面板",
-                           tint: model.pinned ? model.prefs.theme.signal : soft) { model.pinned.toggle() }
-                TinyButton(icon: "gearshape", name: "面板设置", action: model.menu)
-            }.frame(maxWidth: .infinity)
-        }.padding(.leading, 32).padding(.trailing, 26)
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
+                .contentShape(Rectangle())
+            }.help(session.agent.name + " · " + model.prefs.quotaTitle + " · 查看所有账号")
+        }
     }
 
     private var dashboard: some View {
@@ -212,6 +218,10 @@ struct PanelView: View {
                         Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .semibold))
                     }.font(.system(size: 11)).foregroundStyle(soft).padding(.trailing, 9)
                 }
+                if model.splitQuota {
+                    Divider().frame(height: 12).padding(.trailing, 7)
+                    PanelActions(model: model).fixedSize()
+                }
             }.frame(height: PanelMetrics.filters)
             if model.visible.isEmpty {
                 Text(!model.ready ? "正在读取本地会话…" : model.filter == .all ? "过去 24 小时没有会话" : "暂无匹配的会话")
@@ -227,38 +237,32 @@ struct PanelView: View {
     }
 }
 
-private struct QuotaHeader: View {
-    let sessions: [Session]
-    let prefs: Preferences
+struct PanelActions: View {
+    @ObservedObject var model: Model
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { clock in
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) {
-                    entries(at: clock.date)
+        HStack(spacing: 3) {
+            if model.attention > 0 {
+                Button {
+                    if !model.requests.isEmpty { model.show(.approvals) }
+                    else if let s = model.active.first(where: { $0.phase == .waiting }) { model.jump(s) }
+                } label: {
+                    HStack(spacing: 4) { Image(systemName: "bell.fill"); Text("\(model.attention)") }
+                        .foregroundStyle(amber).font(.system(size: 12, weight: .semibold))
                 }
-                VStack(alignment: .leading, spacing: 0) {
-                    entries(at: clock.date)
-                }.font(.system(size: 10)).minimumScaleFactor(0.9)
-            }
-            .font(.system(size: 11)).lineLimit(1).monospacedDigit()
-        }
-    }
-
-    @ViewBuilder private func entries(at now: Date) -> some View {
-        ForEach(sessions) { session in
-            if let limit = session.limits.first {
+            } else {
                 HStack(spacing: 4) {
-                    Text(session.agent.name)
-                        .fontWeight(.semibold).truncationMode(.middle)
-                    Text(limit.shortWindow).foregroundStyle(soft).fixedSize()
-                    Text(prefs.percent(limit)).fontWeight(.bold).fixedSize()
-                        .foregroundStyle(limit.used >= 95 ? amber : prefs.theme.signal)
-                    if let countdown = limit.resetCountdown(at: now) {
-                        Text(countdown).foregroundStyle(soft).fixedSize()
-                    }
-                }.accessibilityElement(children: .combine)
+                    Wave(live: model.prefs.animate && !model.active.isEmpty, tint: model.active.isEmpty ? soft : .white)
+                        .scaleEffect(0.62).frame(width: 16)
+                    Text("\(model.active.count)").monospacedDigit().fontWeight(.semibold)
+                }.help("活跃会话")
             }
+            Spacer(minLength: 4)
+            TinyButton(icon: model.prefs.sound ? "speaker.wave.2.fill" : "speaker.slash",
+                       name: model.prefs.sound ? "关闭提示音" : "开启提示音") { model.prefs.sound.toggle() }
+            TinyButton(icon: model.pinned ? "pin.fill" : "pin", name: "固定面板",
+                       tint: model.pinned ? model.prefs.theme.signal : soft) { model.pinned.toggle() }
+            TinyButton(icon: "gearshape", name: "面板设置", action: model.menu)
         }
     }
 }

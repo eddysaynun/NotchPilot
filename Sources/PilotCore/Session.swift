@@ -11,6 +11,7 @@ public struct Limit: Equatable {
     public let used: Double
     public let minutes: Int
     public let resets: Date?
+    public var isNearLimit: Bool { used >= 95 }
     public var shortWindow: String {
         if minutes.isMultiple(of: 1440) { return "\(minutes / 1440)d" }
         if minutes.isMultiple(of: 60) { return "\(minutes / 60)h" }
@@ -36,6 +37,24 @@ public struct Limit: Equatable {
         if minutes == 10080 { return "本周" }
         if minutes % 60 == 0 { return "\(minutes / 60) 小时" }
         return "\(minutes) 分钟"
+    }
+}
+
+public struct AccountQuotas {
+    public let accounts: [Session]
+    public var leading: Session? { accounts.first }
+    public var trailing: Session? { accounts.dropFirst().first }
+    public var additional: ArraySlice<Session> { accounts.dropFirst(2) }
+    public var additionalWarning: Bool { additional.contains { $0.limits.contains(where: \.isNearLimit) } }
+
+    public init(monitored: [Agent], sessions: [Session]) {
+        var latest = [Agent: Session]()
+        for session in sessions where !session.limits.isEmpty {
+            if let previous = latest[session.agent], previous.limitDate >= session.limitDate { continue }
+            latest[session.agent] = session
+        }
+        // Keep positions stable as different sessions report fresh limits.
+        accounts = monitored.compactMap { latest[$0] }
     }
 }
 

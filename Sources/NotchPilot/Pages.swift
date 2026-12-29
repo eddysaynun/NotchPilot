@@ -9,6 +9,7 @@ struct PageBar: View {
             TinyButton(icon: "chevron.left", name: "返回") { model.show(.list) }
             Text(title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
             Spacer()
+            if model.splitQuota { PanelActions(model: model).fixedSize() }
         }.frame(height: 42)
     }
 }
@@ -22,25 +23,27 @@ struct QuotaView: View {
                 Text("近期会话未报告额度").foregroundStyle(soft).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             ScrollView {
-                ForEach(model.usage) { session in
-                    HStack {
-                        Text(session.agent.name).fontWeight(.semibold).lineLimit(1)
-                        Spacer()
-                        Text(age(session.limitDate) + "更新").foregroundStyle(soft).font(.caption)
-                    }.frame(height: 30)
-                    ForEach(session.limits, id: \.minutes) { limit in
-                        VStack(spacing: 9) {
-                            HStack {
-                                Text(limit.label)
-                                Text(model.prefs.percent(limit)).fontWeight(.semibold).foregroundStyle(model.prefs.theme.signal)
-                                Spacer()
-                                if let date = limit.resets {
-                                    Text(date < Date() ? "已到重置时间，等待同步" : date.formatted(.dateTime.month().day().hour().minute()) + " 重置")
-                                        .font(.caption).foregroundStyle(soft)
+                VStack(spacing: 0) {
+                    ForEach(model.usage) { session in
+                        HStack {
+                            Text(session.agent.name).fontWeight(.semibold).lineLimit(1)
+                            Spacer()
+                            Text(age(session.limitDate) + "更新").foregroundStyle(soft).font(.caption)
+                        }.frame(height: 30)
+                        ForEach(session.limits, id: \.minutes) { limit in
+                            VStack(spacing: 9) {
+                                HStack {
+                                    Text(limit.label)
+                                    Text(model.prefs.percent(limit)).fontWeight(.semibold).foregroundStyle(limit.isNearLimit ? amber : model.prefs.theme.signal)
+                                    Spacer()
+                                    if let date = limit.resets {
+                                        Text(date < Date() ? "已到重置时间，等待同步" : date.formatted(.dateTime.month().day().hour().minute()) + " 重置")
+                                            .font(.caption).foregroundStyle(soft)
+                                    }
                                 }
-                            }
-                            Meter(limit: limit, agent: session.agent, remaining: model.prefs.remaining)
-                        }.frame(height: 65)
+                                Meter(limit: limit, agent: session.agent, remaining: model.prefs.remaining)
+                            }.frame(height: 65)
+                        }
                     }
                 }.padding(.horizontal, 8)
             }.scrollBounceBehavior(.basedOnSize)

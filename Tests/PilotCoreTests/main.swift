@@ -101,9 +101,32 @@ func verifyQuotaCountdown() {
     check(limit(nil).resetCountdown(at: now) == nil, "no countdown without a reset date")
 }
 
+func verifyAccountQuotas(_ custom: Agent) {
+    func report(_ agent: Agent, _ used: Double, at time: Double) -> Session {
+        var session = Session(agent: agent, thread: UUID().uuidString)
+        let limit: JSON = ["window_minutes": 300, "used_percent": used]
+        let event: JSON = ["type": "token_count", "rate_limits": ["primary": limit]]
+        session.ingest(["type": "event_msg", "payload": event], at: Date(timeIntervalSince1970: time))
+        return session
+    }
+    let a = report(.codex, 30, at: 20), b = report(.second, 20, at: 10)
+    let third = report(custom, 96, at: 30)
+    let sessions = [third, b, Session(agent: .claude, thread: "no-limits"), a, report(.codex, 15, at: 5)]
+    func quotas(_ agents: [Agent]) -> AccountQuotas { AccountQuotas(monitored: agents, sessions: sessions) }
+    check(quotas([.claude]).accounts.isEmpty, "no placeholders for clients without quota data")
+    let single = quotas([.claude, custom])
+    check(single.leading == third && single.trailing == nil && single.additional.isEmpty, "one custom quota account")
+    let pair = quotas([.second, .claude, .codex])
+    check(pair.leading == b && pair.trailing == a && pair.additional.isEmpty, "latest quota per monitored account in integration order")
+    let many = quotas([.codex, .claude, .second, custom])
+    check(many.accounts == [a, b, third] && many.additional == [third] && many.additionalWarning, "third quota visible in details and overflow warning")
+    check(!quotas([custom, .codex, .second]).additionalWarning, "overflow warning excludes visible accounts")
+}
+
 verifyQuotaCountdown()
 try verifyFiles()
 let customCodex = try verifyProfiles()
+verifyAccountQuotas(customCodex)
 verifyNotices()
 if CommandLine.arguments.contains("--live") {
     let now = Date()

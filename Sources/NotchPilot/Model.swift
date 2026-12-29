@@ -73,16 +73,15 @@ final class Model: ObservableObject {
             return a.updated > b.updated
         }
     }
-    var usage: [Session] {
-        prefs.monitored.compactMap { agent in
-            sessions.filter { $0.agent == agent && !$0.limits.isEmpty }.max { $0.limitDate < $1.limitDate }
-        }
-    }
+    var quotas: AccountQuotas { AccountQuotas(monitored: prefs.monitored, sessions: sessions) }
+    var usage: [Session] { quotas.accounts }
+    var headerQuotas: AccountQuotas? { prefs.footer ? quotas : nil }
     func show(_ page: Page) {
         self.page = page
         resize()
     }
-    var showsQuota: Bool { prefs.footer && !usage.isEmpty }
+    var showsQuota: Bool { headerQuotas?.leading != nil }
+    var splitQuota: Bool { headerQuotas?.trailing != nil }
     var size: CGSize {
         guard expanded else {
             if toast != nil { return CGSize(width: max(396, gap + 146), height: bar + (hiddenText ? 52 : 72)) }
