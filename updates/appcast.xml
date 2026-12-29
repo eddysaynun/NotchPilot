@@ -1,11 +1,10 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
 IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
---><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
-  <channel>
-    <title>NotchPilot</title>
-    <sparkle:bundleIdentifier>com.heyedwardchen.NotchPilot</sparkle:bundleIdentifier>
-  </channel>
-</rss><!-- sparkle-signatures:
-edSignature: xQRRPis52tRv2zqXRILe23KC3m6InpsySOaQfB2qodZEq+rAuiO2WVdb1u4yE/yM9tUbp8c20S1YLdQvAoKdAA==
-length: 526
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>NotchPilot</title><sparkle:bundleIdentifier>com.heyedwardchen.NotchPilot</sparkle:bundleIdentifier><item><title>NotchPilot 0.4.1</title><sparkle:version>4</sparkle:version><sparkle:shortVersionString>0.4.1</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description sparkle:format="plain-text">- 启用 Sparkle 签名更新。v0.4.0 用户可在「偏好设置 → 关于」点击「检查更新」，无需重新下载安装包。
+- 打开「自动更新」后，应用每天检查一次，后台下载并在退出时安装。已有开关设置保持不变。
+- 更新清单和 DMG 分别验证签名。待审批请求处理完毕后再重启。
+
+应用使用本地签名，未经 Developer ID 签名和 Apple 公证。首次安装可能遇到 macOS 安全提示。</description><enclosure url="https://github.com/eddysaynun/NotchPilot/releases/download/v0.4.1/NotchPilot-0.4.1-arm64.dmg" length="3294508" type="application/octet-stream" sparkle:installationType="application" sparkle:edSignature="fZFb1N9H4KWuoCQfWPQ5JM27+YDSkGW1/z7hVdREw+8ieJBETuLi9EyWOeyo/08rkqTbTgWFVeUMHJtrUVqYAw=="></enclosure></item></channel></rss><!-- sparkle-signatures:
+edSignature: BIGAiFbUh0ax4FBb3sd8E0Z8+sPLlH0XjGk71452Y158L3erVD9yx6VJXODmKdwvUe9dJf5MLRmY0pvn+JwjBg==
+length: 1564
 -->
