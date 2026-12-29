@@ -42,11 +42,11 @@ public struct Limit: Equatable {
 
 public struct AccountQuotas {
     public let accounts: [Session]
-    public var primary: Session? { accounts.first }
-    public var additional: ArraySlice<Session> { accounts.dropFirst() }
+    public let primary: Session?
+    public var additional: [Session] { accounts.filter { $0.agent.id != primary?.agent.id } }
     public var additionalWarning: Bool { additional.contains { $0.limits.contains(where: \.isNearLimit) } }
 
-    public init(monitored: [Agent], sessions: [Session]) {
+    public init(monitored: [Agent], sessions: [Session], preferredID: String? = nil) {
         var latest = [Agent: Session]()
         for session in sessions where !session.limits.isEmpty {
             if let previous = latest[session.agent], previous.limitDate >= session.limitDate { continue }
@@ -54,6 +54,7 @@ public struct AccountQuotas {
         }
         // Keep positions stable as different sessions report fresh limits.
         accounts = monitored.compactMap { latest[$0] }
+        primary = accounts.first { $0.agent.id == preferredID } ?? accounts.first
     }
 }
 

@@ -43,6 +43,7 @@ struct Preferences: Codable, Equatable {
     }
     var rows = 3
     var footer = true
+    var quotaAccountID: String?
     var remaining = false
     var hotkey = Hotkey.control
     var disabled = Set<String>()
@@ -56,6 +57,7 @@ struct Preferences: Codable, Equatable {
     mutating func replace(_ old: Agent?, with agent: Agent?) {
         var list = agents
         if let old, let index = list.firstIndex(of: old) {
+            if quotaAccountID == old.id { quotaAccountID = agent?.id }
             let paused = disabled.remove(old.id) != nil
             list.remove(at: index)
             if let agent {

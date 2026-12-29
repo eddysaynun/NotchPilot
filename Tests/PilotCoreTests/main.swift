@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import PilotCore
 
@@ -122,8 +123,46 @@ func verifyAccountQuotas(_ custom: Agent) {
     check(many.accounts == [a, b, third] && many.additional == [b, third] && many.additionalWarning, "third quota visible in details and overflow warning")
     check(quotas([.second, custom]).additionalWarning, "second account triggers overflow warning")
     check(!quotas([custom, .codex, .second]).additionalWarning, "overflow warning excludes primary account")
+    let selected = AccountQuotas(monitored: [.codex, .second, custom], sessions: sessions, preferredID: custom.id)
+    check(selected.primary == third && selected.accounts == [a, b, third], "preferred quota leaves details in integration order")
+    check(selected.additional == [a, b] && !selected.additionalWarning, "exclude selected account from count and warning")
+    let paused = AccountQuotas(monitored: [.codex, custom], sessions: sessions, preferredID: Agent.second.id)
+    check(paused.primary == a && paused.additional == [third] && paused.additionalWarning, "paused preference falls back to first monitored quota")
+    let missing = AccountQuotas(monitored: [.codex, .second], sessions: [a], preferredID: Agent.second.id)
+    check(missing.primary == a && missing.additional.isEmpty, "missing quota falls back without a placeholder")
 }
 
+func verifyPanelHover() {
+    let frame = CGRect(x: -850, y: 867, width: 260, height: 33)
+    func hit(_ x: CGFloat, _ y: CGFloat, expanded: Bool = false, gap: CGFloat = 180) -> Bool {
+        PanelHover.contains(CGPoint(x: x, y: y), frame: frame, gap: gap, expanded: expanded)
+    }
+    check(hit(-720, 900) && hit(-720, 884) && hit(-720, 862), "notch center includes top edge and camera lip")
+    check(hit(-830, 882) && hit(-610, 882) && !hit(-870, 882), "both visible wings without adjacent menu items")
+    check(!hit(-720, 901) && !hit(-720, 860) && !hit(-830, 862) && !hit(-720, 862, gap: 0), "limit extra hover area to the notch")
+    check(hit(-720, 900, expanded: true), "top edge stays inside after expanding")
+    var hover = PanelHover()
+    func update(_ t: Double, inside: Bool, open: Bool = false, hold: Bool = false, delay: Double? = 0.18) -> PanelHover.Action? {
+        hover.update(inside: inside, expanded: open, delay: delay, keepOpen: hold, now: t)
+    }
+    check(update(0, inside: true) == nil && update(0.19, inside: true) == .expand, "expand after configured hover delay")
+    check(update(1, inside: false, open: true) == nil && update(1.46, inside: false, open: true) == .collapse, "unfixed panel closes on leave")
+    hover.dismissed(suppressHover: false)
+    check(update(1.5, inside: true) == nil && update(1.7, inside: true) == .expand, "immediate re-entry after automatic collapse")
+    hover.dismissed()
+    check(update(2, inside: true) == nil && update(3, inside: true) == nil, "dismissal requires leaving before reopening")
+    _ = update(4, inside: false)
+    check(update(5, inside: true, delay: nil) == nil && update(6, inside: true, delay: nil) == nil, "respect disabled hover")
+    hover.openedManually(now: 7)
+    check(update(9, inside: false, open: true) == nil && update(10, inside: false, open: true) == .collapse, "shortcut gives time to reach panel without pinning")
+    hover.openedManually(now: 11)
+    _ = update(11.1, inside: true, open: true)
+    _ = update(11.2, inside: false, open: true)
+    check(update(11.7, inside: false, open: true) == .collapse, "entering cancels shortcut grace")
+    check(update(20, inside: false, open: true, hold: true) == nil && update(30, inside: false, open: true, hold: true) == nil, "manual pin and approvals stay open")
+}
+
+verifyPanelHover()
 verifyQuotaCountdown()
 try verifyFiles()
 let customCodex = try verifyProfiles()

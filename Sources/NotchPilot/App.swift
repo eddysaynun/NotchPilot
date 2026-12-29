@@ -31,9 +31,7 @@ final class Controller: NSObject, NSApplicationDelegate {
     private var item: NSStatusItem!
     private var hotKey: EventHotKeyRef?
     private var timer: Timer?
-    private var onSince: Date?
-    private var offSince: Date?
-    private var suppressed = false
+    private var panelHover = PanelHover()
     private var showingMenu = false
     private var pending: [UUID: (Data?) -> Void] = [:]
     private var notices = Notices()
@@ -55,11 +53,9 @@ final class Controller: NSObject, NSApplicationDelegate {
         host.sizingOptions = []
         panel.contentView = host
         panel.crownClick = { [weak self] point in
-            guard let self, point.y >= self.panel.frame.height - self.model.bar - 2 else { return false }
-            // Let the quota and toolbar buttons handle their own clicks.
-            if self.model.expanded && (self.model.showsQuota || point.x > self.panel.frame.width / 2) { return false }
-            if self.model.expanded && !self.model.pinned { self.model.pinned = true }
-            else { self.toggle() }
+            guard let self, !self.model.expanded,
+                  point.y >= self.panel.frame.height - self.model.bar - 2 else { return false }
+            self.toggle()
             return true
         }
         model.close = { [weak self] in self?.collapse() }
@@ -193,7 +189,7 @@ final class Controller: NSObject, NSApplicationDelegate {
 
     private func nextNotice() {
         notices.next(seconds: model.prefs.seconds, now: uptime)
-        if notices.current == nil { suppressed = true }
+        if notices.current == nil { panelHover.dismissed() }
         syncNotice()
     }
 
@@ -275,47 +271,44 @@ final class Controller: NSObject, NSApplicationDelegate {
 
     private func hover() {
         guard !showingMenu else { return }
+        let point = NSEvent.mouseLocation
+        var target = lastFrame
         if model.toast != nil {
-            onSince = nil
-            let inside = lastFrame.insetBy(dx: -4, dy: -4).contains(NSEvent.mouseLocation)
+            let inside = lastFrame.insetBy(dx: -4, dy: -4).contains(point)
             notices.tick(inside: inside, seconds: model.prefs.seconds, now: uptime)
-            if model.toast != notices.current { syncNotice() }
-            return
+            if model.toast != notices.current { syncNotice(); return }
+            // Keep the notification body clickable, including its top edge.
+            target = CGRect(x: lastFrame.minX, y: lastFrame.maxY - model.bar, width: lastFrame.width, height: model.bar)
         }
-        let inside = lastFrame.insetBy(dx: model.expanded ? -4 : 8, dy: 0).contains(NSEvent.mouseLocation)
-        if inside {
-            offSince = nil
-            if onSince == nil { onSince = Date() }
-            if !model.expanded, !suppressed, model.prefs.hover,
-               let start = onSince, -start.timeIntervalSinceNow >= model.prefs.hoverDelay {
-                expand(page: model.requests.isEmpty || model.hiddenText ? .list : .approvals)
-            }
-        } else {
-            suppressed = false
-            onSince = nil
-            if offSince == nil { offSince = Date() }
-            if model.expanded, !model.pinned, model.page != .approvals, let start = offSince,
-               -start.timeIntervalSinceNow >= 0.45 { collapse() }
+        let inside = PanelHover.contains(point, frame: target, gap: model.toast == nil ? model.gap : 0, expanded: model.expanded)
+        switch panelHover.update(inside: inside, expanded: model.expanded,
+                                 delay: model.prefs.hover ? model.prefs.hoverDelay : nil,
+                                 keepOpen: model.pinned || model.page == .approvals, now: uptime) {
+        case .expand: expand(page: model.requests.isEmpty || model.hiddenText ? .list : .approvals)
+        case .collapse: collapse(suppressHover: false)
+        case nil: break
         }
     }
     private func toggle() {
         if model.expanded { collapse() }
-        else { expand(page: model.requests.isEmpty ? .list : .approvals, pinned: true) }
+        else {
+            panelHover.openedManually(now: uptime)
+            expand(page: model.requests.isEmpty || model.hiddenText ? .list : .approvals)
+        }
     }
-    private func expand(page: Page, pinned: Bool = false) {
+    private func expand(page: Page) {
         clearNotices()
         model.expanded = true
-        if pinned { model.pinned = true }
         model.page = page
         layout()
         panel.orderFrontRegardless()
     }
-    private func collapse() {
+    private func collapse(suppressHover: Bool = true) {
         model.pinned = false
         model.expanded = false
         model.page = .list
         clearNotices()
-        suppressed = true
+        panelHover.dismissed(suppressHover: suppressHover)
         layout()
     }
 

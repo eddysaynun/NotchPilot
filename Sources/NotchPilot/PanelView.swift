@@ -251,7 +251,7 @@ private struct PanelActions: View {
             Spacer(minLength: 4)
             TinyButton(icon: model.prefs.sound ? "speaker.wave.2.fill" : "speaker.slash",
                        name: model.prefs.sound ? "关闭提示音" : "开启提示音") { model.prefs.sound.toggle() }
-            TinyButton(icon: model.pinned ? "pin.fill" : "pin", name: "固定面板",
+            TinyButton(icon: model.pinned ? "pin.fill" : "pin", name: model.pinned ? "取消固定" : "固定面板",
                        tint: model.pinned ? model.prefs.theme.signal : soft) { model.pinned.toggle() }
             TinyButton(icon: "gearshape", name: "面板设置", action: model.menu)
         }

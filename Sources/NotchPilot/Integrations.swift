@@ -12,6 +12,19 @@ struct IntegrationsView: View {
         HStack {
             Text("接入管理").font(.system(size: 21, weight: .semibold))
             Spacer()
+            let accounts = model.prefs.agents.filter { $0.client == .codex }
+            if !accounts.isEmpty {
+                Picker("顶栏额度", selection: $model.prefs.quotaAccountID) {
+                    Text("自动").tag(nil as String?)
+                    ForEach(accounts) { agent in
+                        let paused = model.prefs.disabled.contains(agent.id)
+                        Text(agent.name + (paused ? "（已暂停）" : ""))
+                            .tag(Optional(agent.id)).disabled(paused)
+                    }
+                }
+                .pickerStyle(.menu).controlSize(.regular).frame(width: 210)
+                .help("优先显示所选账号的额度，暂无数据时自动显示其他账号")
+            }
             Menu {
                 ForEach(Client.allCases, id: \.self) { client in
                     Button(client.rawValue + "…") { choose(client) }

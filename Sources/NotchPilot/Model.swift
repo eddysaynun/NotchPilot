@@ -73,14 +73,15 @@ final class Model: ObservableObject {
             return a.updated > b.updated
         }
     }
-    var quotas: AccountQuotas { AccountQuotas(monitored: prefs.monitored, sessions: sessions) }
+    var quotas: AccountQuotas {
+        AccountQuotas(monitored: prefs.monitored, sessions: sessions, preferredID: prefs.quotaAccountID)
+    }
     var usage: [Session] { quotas.accounts }
     var headerQuotas: AccountQuotas? { prefs.footer ? quotas : nil }
     func show(_ page: Page) {
         self.page = page
         resize()
     }
-    var showsQuota: Bool { headerQuotas?.primary != nil }
     var size: CGSize {
         guard expanded else {
             if toast != nil { return CGSize(width: max(396, gap + 146), height: bar + (hiddenText ? 52 : 72)) }
