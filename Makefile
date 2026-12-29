@@ -7,7 +7,9 @@ install: test
 	./scripts/build.sh --install
 
 test:
-	swift run -c release PilotChecks
+	swift build -c release --product PilotChecks
+	codesign --force --sign - .build/release/PilotChecks
+	.build/release/PilotChecks
 
 dmg: test
 	./scripts/build-dmg.sh
