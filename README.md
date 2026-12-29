@@ -6,7 +6,9 @@ macOS 14+ 的原生 SwiftUI / AppKit 刘海面板。通过本地日志监控多�
 
 ## 安装与更新
 
-目前提供源码安装。需要 macOS 14+ 和带 Swift 6 的 Xcode 或 Command Line Tools。首次构建会通过 SwiftPM 下载锁定版本的 Sparkle。
+Apple 芯片 Mac 可从 [GitHub Releases](https://github.com/eddysaynun/NotchPilot/releases/latest) 下载 DMG 和 SHA-256 文件。请按发布说明校验下载内容，将应用拖到 `~/Applications` 后启动。当前发布包使用本地签名，未经 Developer ID 签名和 Apple 公证，macOS 可能限制首次启动。
+
+也可以从源码安装。需要 macOS 14+ 和带 Swift 6 的 Xcode 或 Command Line Tools。首次构建会通过 SwiftPM 下载锁定版本的 Sparkle。
 
 ```sh
 git clone https://github.com/eddysaynun/NotchPilot.git
@@ -16,7 +18,7 @@ make install
 
 `make install` 运行检查并替换、启动 `~/Applications/NotchPilot.app`。从源码升级可在干净的 main 分支执行 `make update`，只允许快进拉取。升级前请处理待审批请求。
 
-「偏好设置 → 关于」可手动检查更新或开启「自动更新」。默认关闭。开启后 Sparkle 每天检查一次，后台下载经签名的正式版，正常退出时安装。待审批时暂缓升级。更新请求访问 GitHub，不发送会话日志或账号额度。首个正式包发布前，更新清单为空。应用内升级面向 Apple 芯片，Intel Mac 可从源码更新。
+「偏好设置 → 关于」可手动检查更新或开启「自动更新」。默认关闭。开启后 Sparkle 每天检查一次，后台下载经签名的正式版，正常退出时安装。待审批时暂缓升级。更新请求访问 GitHub，不发送会话日志或账号额度。Sparkle 使用内置公钥验证更新清单和安装包。应用内升级面向 Apple 芯片，Intel Mac 可从源码更新。
 
 [版本记录](https://github.com/eddysaynun/NotchPilot/releases) · [发布流程](docs/updates.md) · [MIT 许可](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
 

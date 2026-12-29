@@ -47,22 +47,15 @@ def sign_feed(info, package, url, output, key_args, notes):
     return signature
 
 
-if __name__ == "__main__":
-    import argparse
-
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("notes", type=Path, help="Plain-text release notes")
-    args = parser.parse_args()
-    info = plistlib.loads((ROOT / "Info.plist").read_bytes())
+def sign_release(info, package, notes, notarized=False):
     version = info["CFBundleShortVersionString"]
-    package = ROOT / "dist" / f"NotchPilot-{version}-arm64.dmg"
     output = ROOT / "dist/appcast.xml"
-    if not package.is_file():
-        raise SystemExit(
-            f"Missing {package.name}. Build the notarized release with make release-dmg first."
-        )
-    subprocess.run(["xcrun", "stapler", "validate", package], check=True)
-    subprocess.run(["spctl", "--assess", "--type", "open", "--context",
+    if package.name != f"NotchPilot-{version}-arm64.dmg":
+        raise SystemExit("Unexpected release filename")
+    subprocess.run(["hdiutil", "verify", "-quiet", package], check=True)
+    if notarized:
+        subprocess.run(["xcrun", "stapler", "validate", package], check=True)
+        subprocess.run(["spctl", "--assess", "--type", "open", "--context",
                     "context:primary-signature", package], check=True)
     with tempfile.TemporaryDirectory() as directory:
         volume = Path(directory) / "volume"
@@ -74,8 +67,10 @@ if __name__ == "__main__":
             if plistlib.loads((app / "Contents/Info.plist").read_bytes()) != info:
                 raise SystemExit("Packaged metadata differs from Info.plist")
             subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
-            subprocess.run(["xcrun", "stapler", "validate", app], check=True)
-            subprocess.run(["spctl", "--assess", "--type", "execute", app], check=True)
+            subprocess.run(["lipo", app / "Contents/MacOS/NotchPilot", "-verify_arch", "arm64"], check=True)
+            if notarized:
+                subprocess.run(["xcrun", "stapler", "validate", app], check=True)
+                subprocess.run(["spctl", "--assess", "--type", "execute", app], check=True)
         finally:
             subprocess.run(["hdiutil", "detach", volume], check=True)
     key_args = ["--account", ACCOUNT]
@@ -87,5 +82,13 @@ if __name__ == "__main__":
             "Signing key does not match the public key embedded in NotchPilot"
         )
     url = f"https://github.com/eddysaynun/NotchPilot/releases/download/v{version}/{package.name}"
-    sign_feed(info, package, url, output, key_args, args.notes.read_text().strip())
-    print(f"Review {output} before replacing updates/appcast.xml after publication.")
+    previous = ROOT / "updates/appcast.xml"
+    subprocess.run([TOOLS / "sign_update", *key_args, "--verify", previous], check=True)
+    channel = ET.parse(previous).find("channel")
+    if channel.findtext(f"{{{NAMESPACE}}}bundleIdentifier") != info["CFBundleIdentifier"]:
+        raise SystemExit("Unexpected feed bundle identifier")
+    for old in channel.findall(f"item/{{{NAMESPACE}}}version"):
+        if int(old.text) >= int(info["CFBundleVersion"]):
+            raise SystemExit("Build must be newer than every build in the live feed.")
+    sign_feed(info, package, url, output, key_args, notes)
+    return output

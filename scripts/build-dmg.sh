@@ -4,9 +4,9 @@ cd "$(dirname "$0")/.."
 mode="${1:-local}"
 case "$mode" in
   local) suffix="-local" ;;
-  --manual)
+  --sparkle)
     [[ $(uname -m) == arm64 ]] || { echo "Release builds require Apple Silicon" >&2; exit 1; }
-    suffix="-manual" ;;
+    suffix="" ;;
   --notarize)
     : "${APP_SIGN_IDENTITY:?Set APP_SIGN_IDENTITY to your Developer ID Application identity}"
     : "${NOTARY_PROFILE:?Set NOTARY_PROFILE to a notarytool keychain profile}"
@@ -14,7 +14,7 @@ case "$mode" in
     [[ $(uname -m) == arm64 ]] || { echo "Release builds require Apple Silicon" >&2; exit 1; }
     export NOTCHPILOT_SIGN_IDENTITY="$APP_SIGN_IDENTITY"
     suffix="" ;;
-  *) echo "Usage: $0 [--notarize|--manual]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [--notarize|--sparkle]" >&2; exit 2 ;;
 esac
 version=$(plutil -extract CFBundleShortVersionString raw Info.plist)
 build=$(plutil -extract CFBundleVersion raw Info.plist)
@@ -37,7 +37,7 @@ notarize() {
     xcrun stapler staple "$2"
     xcrun stapler validate "$2"
 }
-if [[ -z "$suffix" ]]; then
+if [[ "$mode" == "--notarize" ]]; then
     ditto -c -k --keepParent "$app" "$stage/submission.zip"
     notarize "$stage/submission.zip" "$app"
     spctl --assess --type execute --verbose "$app"
@@ -48,14 +48,14 @@ cat > "$stage/image/安装说明.txt" <<'TXT'
 升级时请替换原位置的应用，以保持 Claude Code 状态栏和审批命令的路径不变。
 请勿从磁盘映像直接启动应用。安装后推出磁盘映像。
 TXT
-if [[ "$suffix" == "-manual" ]]; then
-    echo "此版本供手动安装，未经 Developer ID 签名和 Apple 公证。" >> "$stage/image/安装说明.txt"
+if [[ "$mode" == "--sparkle" ]]; then
+    echo "此版本未经 Developer ID 签名和 Apple 公证。后续可在「偏好设置 → 关于」开启自动更新。" >> "$stage/image/安装说明.txt"
 elif [[ -n "$suffix" ]]; then
     echo "此构建仅供本机测试，未经 Apple 公证。" >> "$stage/image/安装说明.txt"
 fi
 dmg="$stage/$name.dmg"
 hdiutil create -quiet -volname "NotchPilot $version" -srcfolder "$stage/image" -fs HFS+ -format UDZO "$dmg"
-if [[ -z "$suffix" ]]; then
+if [[ "$mode" == "--notarize" ]]; then
     codesign --timestamp --sign "$APP_SIGN_IDENTITY" "$dmg"
     notarize "$dmg" "$dmg"
     spctl --assess --type open --context context:primary-signature --verbose "$dmg"

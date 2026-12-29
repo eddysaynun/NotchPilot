@@ -40,7 +40,7 @@ struct ManagerView: View {
     private var dark: Bool { scheme == .dark }
     private var palette: Palette { model.prefs.theme.effective(dark) }
     private var accent: Color { palette.accent }
-    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4.0" }
+    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4.1" }
 
     var body: some View {
         VStack(spacing: 0) {
