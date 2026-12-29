@@ -25,6 +25,7 @@ enum SectionID: String, CaseIterable {
 }
 
 struct ManagerView: View {
+    static let leadingInset: CGFloat = 24
     @ObservedObject var model: Model
     @Environment(\.colorScheme) private var scheme
     @State private var hover: SectionID?
@@ -107,7 +108,12 @@ struct ManagerView: View {
             } label: {
                 Image(systemName: "ellipsis.circle").frame(width: 24, height: 28)
             }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("更多")
-        }.font(.system(size: 15)).padding(.leading, 89).padding(.trailing, 26).frame(height: 65)
+        }
+        .font(.system(size: 15))
+        .padding(.horizontal, Self.leadingInset)
+        // Leave the top strip clear for the native window controls.
+        .padding(.top, 24)
+        .frame(height: 65)
     }
 
     private var preferencesNav: some View {
@@ -126,7 +132,7 @@ struct ManagerView: View {
                 }.buttonStyle(.plain).onHover { hover = $0 ? section : nil }
             }
             Spacer()
-        }.frame(width: 142).padding(.leading, 24).padding(.top, 18)
+        }.frame(width: 142).padding(.leading, Self.leadingInset).padding(.top, 18)
     }
 
     @ViewBuilder private var general: some View {

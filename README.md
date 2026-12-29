@@ -65,11 +65,10 @@ macOS 14+ 的原生 SwiftUI / AppKit 刘海面板。用本地日志监控 Codex 
 ```sh
 swift run -c release PilotChecks
 swift run -c release PilotChecks --live
-./scripts/build.sh
-open "dist/NotchPilot.app"
+./scripts/build.sh --install
 ```
 
-生成的 .app 使用本地 ad hoc 签名，仅用于本机。更新安装时，先退出旧版本，再用新包替换。卸载前若启用了审批或登录启动，请在管理窗口中关闭它们。使用示例数据重新生成截图可执行以下命令。
+使用 `--install` 会退出旧版本，替换并启动 `~/Applications/NotchPilot.app`。不带参数运行 `./scripts/build.sh` 只生成 `dist/NotchPilot.zip`，构建目录不会保留第二份应用。应用使用本地 ad hoc 签名，仅用于本机。卸载前若启用了审批或登录启动，请在管理窗口中关闭它们。使用示例数据重新生成截图可执行以下命令。
 
 ```sh
 .build/release/NotchPilot --preview docs

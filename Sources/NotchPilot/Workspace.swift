@@ -148,7 +148,7 @@ struct SessionsView: View {
                     }
                 }
             }.scrollBounceBehavior(.basedOnSize)
-        }.padding(.horizontal, 27).padding(.bottom, 12)
+        }.padding(.horizontal, ManagerView.leadingInset).padding(.bottom, 12)
     }
 
     private func row(_ s: Session) -> some View {
