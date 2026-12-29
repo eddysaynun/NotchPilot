@@ -39,3 +39,9 @@ cmp "dist/$file" dist/download.dmg && cp dist/appcast.xml updates/appcast.xml
 ```
 
 4. 匿名获取 `SUFeedURL` 并检查与提交内容一致，在旧版本上验证「检查更新」。如果需要暂停推送，恢复经过签名的上一份清单。修复版本的构建号仍需递增。
+
+## 手动下载渠道
+
+GitHub Actions 的 Release 工作流与 Sparkle 更新源分开。仅当需要提供未经 Apple 公证的手动下载版时使用此渠道。工作流限 main 分支，默认 `dry_run=true`，只构建、验证和预览说明。可在本机运行 `make github-dmg` 复现。
+
+明确取消 `dry_run` 后，工作流会创建草稿或使用同一提交、相同版本说明且没有附件的草稿。校验附件摘要后公开发布 `-manual.dmg` 和校验文件，再匿名下载比对。发布说明包含签名和公证状态。流程不会写入正式更新清单。一个版本只能发布一次，后续公证包使用新的版本号和构建号。

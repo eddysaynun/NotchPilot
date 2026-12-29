@@ -1,4 +1,4 @@
-.PHONY: build install test dmg release-dmg release update test-updates
+.PHONY: build install test dmg release-dmg release update test-updates github-dmg
 
 build:
 	./scripts/build.sh
@@ -13,6 +13,11 @@ test:
 
 dmg: test
 	./scripts/build-dmg.sh
+
+github-dmg: test
+	./scripts/build-dmg.sh --manual
+	python3 -B scripts/test-updates.py --manual
+	python3 -B scripts/github_release.py
 
 release-dmg: test
 	./scripts/build-dmg.sh --notarize

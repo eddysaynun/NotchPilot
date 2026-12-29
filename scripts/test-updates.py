@@ -6,6 +6,7 @@ import platform
 import plistlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -39,7 +40,8 @@ def test(work, server):
     url = f"http://127.0.0.1:{server.server_port}"
     base = plistlib.loads((ROOT / "Info.plist").read_bytes())
     version = base["CFBundleShortVersionString"]
-    package = ROOT / "dist" / f"NotchPilot-{version}-{platform.machine()}-local.dmg"
+    suffix = "manual" if "--manual" in sys.argv else "local"
+    package = ROOT / "dist" / f"NotchPilot-{version}-{platform.machine()}-{suffix}.dmg"
     server.package = package.read_bytes()
     subprocess.run(["ditto", "-x", "-k", ROOT / "dist/NotchPilot.zip",
                     work / "expanded"], check=True)
