@@ -58,7 +58,7 @@ macOS 14+ 的原生 SwiftUI / AppKit 刘海面板。通过本地日志监控多�
 「接入 → 顶栏额度」列出所有已接入账号。可直接选择标有「启用同步…」的账号，确认后启用并优先显示。也可在账号行末的菜单中单独开关同步。暂停监控时不再接收该账号的额度。
 
 - **Codex** 随会话日志更新，无需额外设置。
-- **Claude Code** 使用[状态栏提供的额度](https://code.claude.com/docs/en/statusline)。启用时备份并更新该账号的 `settings.json`，不会覆盖已有的其他状态栏。重开 Claude Code 会话后，支持的订阅在收到响应后可同步 5 小时及 7 天额度。只有额度和重置时间通过本机连接发送给 NotchPilot，无需开启审批。
+- **Claude Code** 使用[状态栏提供的额度](https://code.claude.com/docs/en/statusline)。启用时备份并更新该账号的 `settings.json`。如已有命令型状态栏，NotchPilot 提取额度后会把原始输入交给原命令显示。关闭同步时仅移除 NotchPilot 部分，保留其他设置。重开 Claude Code 会话后，支持的订阅在收到响应后可同步 5 小时及 7 天额度。只有额度和重置时间通过本机连接发送给 NotchPilot，无需开启审批。
 - **Hermes** 启用后每 5 分钟运行一次 `hermes usage --json`，由 Hermes 使用该账号的配置访问服务商。点击工作台刷新可立即重试。需要支持此命令的 Hermes 版本和提供 5 小时或每周额度的服务商。余额和单模型限制不会计入账号额度。
 - **仅会话** 表示当前只监控任务，不能作为顶栏额度来源。没有额度时不会用 token 数或上下文占比代替。
 

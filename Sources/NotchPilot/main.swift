@@ -1,11 +1,19 @@
 import AppKit
 import PilotCore
 
-if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--claude-quota" {
+if CommandLine.arguments.count == 3, ["--claude-quota", "--claude-quota-pass"].contains(CommandLine.arguments[1]) {
+    let passThrough = CommandLine.arguments[1] == "--claude-quota-pass"
     let input = FileHandle.standardInput.readDataToEndOfFile()
     if let quota = try? JSONDecoder().decode(ClaudeQuota.self, from: input), !quota.limits.isEmpty {
         Bridge().sendQuota(agentID: CommandLine.arguments[2], quota: quota)
-        print(quota.limits.map { "\($0.shortWindow) \($0.used.rounded().formatted())%" }.joined(separator: " · "))
+        if !passThrough {
+            print(quota.limits.map { "\($0.shortWindow) \($0.used.rounded().formatted())%" }.joined(separator: " · "))
+        }
+    }
+    if passThrough {
+        // A renderer such as Ponytail can finish without reading stdin.
+        signal(SIGPIPE, SIG_IGN)
+        try? FileHandle.standardOutput.write(contentsOf: input)
     }
     exit(0)
 }

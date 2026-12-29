@@ -68,13 +68,23 @@ public struct HookConfig {
         url = agent.settings(in: home)
         self.executable = executable
     }
+    private var quotedPath: String { "'" + executable.replacingOccurrences(of: "'", with: "'\\''") + "'" }
     private func invocation(_ option: String) -> String {
-        let path = executable.replacingOccurrences(of: "'", with: "'\\''")
         let id = agent.id.replacingOccurrences(of: "'", with: "'\\''")
-        return "'\(path)' \(option) '\(id)'"
+        return "\(quotedPath) \(option) '\(id)'"
     }
     private var command: String { invocation("--hook") }
     private var statusCommand: String { invocation("--claude-quota") }
+    // Keep the original command inline so removal never restores an outdated
+    // settings file. If the app was moved, the existing renderer still works.
+    private var statusPrefix: String {
+        "if [ -x \(quotedPath) ]; then \(invocation("--claude-quota-pass")); else /bin/cat; fi | (\n"
+    }
+    private let statusSuffix = "\n)"
+    private func originalStatus(_ command: String) -> String? {
+        guard command.hasPrefix(statusPrefix), command.hasSuffix(statusSuffix) else { return nil }
+        return String(command.dropFirst(statusPrefix.count).dropLast(statusSuffix.count))
+    }
     private var events: [String] { agent.client == .claude ? ["PermissionRequest", "PreToolUse"] : ["PermissionRequest"] }
     private func owns(_ group: JSON) -> Bool {
         guard let list = group["hooks"] as? [JSON], list.count == 1 else { return false }
@@ -91,22 +101,37 @@ public struct HookConfig {
         return (hooks["PermissionRequest"] as? [JSON] ?? []).contains(where: owns)
     }
     public var quotaEnabled: Bool {
-        guard agent.client == .claude, let line = (try? read())?["statusLine"] as? JSON else { return false }
-        return line["command"] as? String == statusCommand
+        guard agent.client == .claude, let line = (try? read())?["statusLine"] as? JSON,
+              line["type"] as? String == "command", let cmd = line["command"] as? String else { return false }
+        return cmd == statusCommand || originalStatus(cmd) != nil
     }
 
     public func setQuotaEnabled(_ enabled: Bool) throws {
         guard agent.client == .claude else { throw CocoaError(.featureUnsupported) }
         var root = try read()
-        if let existing = root["statusLine"] {
-            guard (existing as? JSON)?["command"] as? String == statusCommand else {
-                throw NSError(domain: "NotchPilot", code: 1, userInfo: [
-                    NSLocalizedDescriptionKey: "Claude Code 已配置其他状态栏，已保留原配置。"
-                ])
-            }
+        guard let existing = root["statusLine"] else {
+            guard enabled else { return }
+            root["statusLine"] = ["type": "command", "command": statusCommand]
+            return try save(root)
         }
-        if enabled { root["statusLine"] = ["type": "command", "command": statusCommand] }
-        else { root.removeValue(forKey: "statusLine") }
+        let conflict = NSError(domain: "NotchPilot", code: 1, userInfo: [
+            NSLocalizedDescriptionKey: "无法安全合并当前状态栏，已保留原配置。"
+        ])
+        guard var line = existing as? JSON, line["type"] as? String == "command",
+              let cmd = line["command"] as? String, !cmd.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { throw conflict }
+        if cmd == statusCommand {
+            if enabled { return }
+            root.removeValue(forKey: "statusLine")
+        } else if let original = originalStatus(cmd) {
+            if enabled { return }
+            line["command"] = original
+            root["statusLine"] = line
+        } else {
+            guard enabled, !cmd.contains("--claude-quota") else { throw conflict }
+            line["command"] = statusPrefix + cmd + statusSuffix
+            root["statusLine"] = line
+        }
         try save(root)
     }
     public func setEnabled(_ enabled: Bool) throws {

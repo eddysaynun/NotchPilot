@@ -76,10 +76,39 @@ func verifyFiles() throws {
     try config.setQuotaEnabled(false)
     check(!config.quotaEnabled && config.enabled, "removing quota sync preserves approvals")
     try config.setEnabled(false)
-    let customStatus = try json(["statusLine": ["type": "command", "command": "custom-status"]])
-    try customStatus.write(to: config.url)
-    check((try? config.setQuotaEnabled(true)) == nil && (try? Data(contentsOf: config.url)) == customStatus,
-          "never replace an existing status line")
+    let original = "printf 'original: '; /bin/cat\n# multi-line renderer"
+    let customStatus: JSON = ["type": "command", "command": original, "padding": 2]
+    try json(["statusLine": customStatus]).write(to: config.url)
+    let shared = HookConfig(agent: .claude, home: home, executable: home.appendingPathComponent("Pilot's App").path)
+    try shared.setQuotaEnabled(true)
+    let first = try Data(contentsOf: config.url)
+    try shared.setQuotaEnabled(true)
+    check(shared.quotaEnabled && (try? Data(contentsOf: config.url)) == first, "enable shared status line only once")
+    var settings = try JSONSerialization.jsonObject(with: first) as! JSON
+    let line = settings["statusLine"] as! JSON
+    let renderer = line["command"] as! String
+    check(renderer.contains(original) && line["padding"] as? Int == 2, "preserve status line options and command")
+    let process = Process(), pipe = Pipe(), input = Pipe()
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    process.arguments = ["-c", renderer]
+    process.standardInput = input
+    process.standardOutput = pipe
+    try process.run()
+    input.fileHandleForWriting.write(Data("unchanged\n".utf8))
+    try input.fileHandleForWriting.close()
+    let output = pipe.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    check(process.terminationStatus == 0 && output == Data("original: unchanged\n".utf8), "renderer works if NotchPilot is moved")
+    settings["later"] = true
+    try json(settings).write(to: config.url)
+    try shared.setQuotaEnabled(false)
+    let unwrapped = try JSONSerialization.jsonObject(with: Data(contentsOf: config.url)) as! JSON
+    check(!shared.quotaEnabled && (unwrapped["statusLine"] as? NSDictionary)?.isEqual(to: customStatus) == true &&
+          unwrapped["later"] as? Bool == true, "disable restores command without rolling back newer edits")
+    let unsupported = try json(["statusLine": ["type": "unsupported", "command": "unknown"]])
+    try unsupported.write(to: config.url)
+    check((try? shared.setQuotaEnabled(true)) == nil && (try? Data(contentsOf: config.url)) == unsupported,
+          "keep unsupported status line types intact")
 
     let question: JSON = ["hook_event_name":"PreToolUse", "tool_name":"AskUserQuestion",
                           "tool_input": ["questions": [["question": "Which?", "options": [["label":"Swift"]]]]]]

@@ -28,8 +28,8 @@ extension Model {
         switch agent.client {
         case .claude:
             dialog.informativeText = enable
-                ? "备份并更新 Claude Code 的 settings.json。新会话的状态栏将显示并同步 5 小时和 7 天已用额度。已有的其他状态栏不会被覆盖。"
-                : "备份配置并移除 NotchPilot 状态栏，重新打开 Claude Code 会话后生效。"
+                ? "将备份 settings.json，保留已有状态栏的显示，并向 NotchPilot 同步 5 小时和 7 天额度。重新打开 Claude Code 会话后生效。"
+                : "将备份设置并移除额度同步，恢复原来的状态栏命令。重新打开 Claude Code 会话后生效。"
         case .hermes:
             if enable && HermesUsage.executable == nil {
                 dialog.messageText = "未找到 Hermes 命令行工具"
