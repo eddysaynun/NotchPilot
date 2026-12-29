@@ -34,6 +34,7 @@ struct ManagerView: View {
     static let leadingInset: CGFloat = 24
     @ObservedObject var model: Model
     @Environment(\.colorScheme) private var scheme
+    @State private var showingHelp = false
     @State private var hover: SectionID?
     @State private var samplePhase = Phase.done
     private var dark: Bool { scheme == .dark }
@@ -76,6 +77,9 @@ struct ManagerView: View {
         }
         .background(palette.bg)
         .foregroundStyle(palette.fg)
+        .sheet(isPresented: $showingHelp) {
+            HelpView { model.section = $0 }
+        }
         .environment(\.palette, palette)
         .fontDesign(model.prefs.theme.type.design)
         .ignoresSafeArea().tint(accent)
@@ -118,6 +122,7 @@ struct ManagerView: View {
                     toolbarIcon("arrow.clockwise.circle")
                 }.buttonStyle(.plain).help("刷新会话").disabled(model.refreshing)
                 Menu {
+                    Button("使用说明") { showingHelp = true }
                     Button("关于 NotchPilot") { model.section = .about }
                     Button("检查更新…") {
                         model.section = .about
@@ -396,7 +401,7 @@ struct ManagerView: View {
             Row("tag", "版本记录") { Link("GitHub Releases ↗", destination: UpdateController.history) }
         }
         GroupBoxView {
-            Row("book", "使用说明") { Button("打开") { if let url = Bundle.main.url(forResource: "README", withExtension: "md") { NSWorkspace.shared.open(url) } } }
+            Row("book", "使用说明") { Button("查看") { showingHelp = true } }
             Divider()
             Row("folder", "应用位置") { Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) } }
             Divider()

@@ -1,0 +1,141 @@
+import SwiftUI
+
+struct HelpView: View {
+    let navigate: (SectionID) -> Void
+    @Environment(\.palette) private var palette
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @State private var selection = topics[0].id
+
+    private struct Topic: Identifiable {
+        let id: String
+        let symbol: String
+        let destination: SectionID
+        let steps: [String]
+
+        init(_ title: String, _ symbol: String, _ destination: SectionID, _ steps: [String]) {
+            id = title
+            self.symbol = symbol
+            self.destination = destination
+            self.steps = steps
+        }
+    }
+
+    private static let topics = [
+        Topic("查看任务", "macbook", .display, [
+            "将鼠标移到刘海中央或两侧展开面板。点击图钉可让面板保持展开，按 Esc 收起。",
+            "切换「进行中」或「已结束」筛选任务。点击任务返回原应用，点击右侧箭头查看会话详情。",
+            "默认显示 3 行，滚动可查看更多。在「面板」里可以调整行数、收起尺寸和显示器。"
+        ]),
+        Topic("接入 Agent", "point.3.connected.trianglepath.dotted", .integrations, [
+            "在「接入」的「本机发现」中找到客户端，点击「添加」。如果没有列出，点「添加 Agent」选择配置目录。",
+            "同一客户端有多个账号时，为每个账号选择独立的配置目录，并取一个容易识别的名称。",
+            "开启「监控」，在客户端发起一次任务。若没有出现，检查目录里是否有最近 24 小时的会话日志。"
+        ]),
+        Topic("切换顶栏额度", "chart.bar", .integrations, [
+            "在「接入 → 顶栏额度」选择账号。「自动」优先显示首个有额度数据的账号。",
+            "Codex 从日志读取额度。Claude Code 和 Hermes 需要启用额度同步。Claude Code 可保留原有状态栏，重开会话后生效。",
+            "点击顶栏额度或 +N 查看全部账号。7d 表示 7 天周期，6d19h 表示距离重置还有 6 天 19 小时。"
+        ]),
+        Topic("处理审批", "checkmark.circle", .integrations, [
+            "在「接入」里开启 Codex 或 Claude Code 的「审批」。应用会先备份配置。请避免同时启用其他审批工具。",
+            "重启客户端，按提示核对并信任钩子。收到请求时，展开刘海并核对工具名称和参数。",
+            "不确定是否允许时，选择「交回原应用」。超时或 NotchPilot 未运行时，也会交回原应用处理。"
+        ]),
+        Topic("调整通知", "bell", .notifications, [
+            "打开「显示面板通知」，选择希望收到提醒的任务事件。可单独关闭结果摘要。",
+            "「停留时间」可选 3 到 60 秒或「手动关闭」。将鼠标停在通知上可暂停倒计时。",
+            "点击「发送测试通知」预览效果。面板展开时可直接查看任务状态。"
+        ]),
+        Topic("隐藏会话内容", "eye.slash", .general, [
+            "共享屏幕前，在「通用」里开启「隐藏会话内容」。会话标题、项目名称和消息正文将隐藏。",
+            "手动打开审批时仍会显示待审参数。请在结束共享后再查看敏感请求。"
+        ]),
+        Topic("更新应用", "arrow.triangle.2.circlepath", .about, [
+            "在「关于」里点「检查更新」，或从菜单栏图标的右键菜单手动检查。",
+            "开启「自动更新」后，应用会定期检查并在后台下载新版，正常退出时安装。关闭管理窗口后应用仍在运行。",
+            "先完成待审批请求。手动升级时，请替换原位置的应用，以保持审批和状态栏命令有效。"
+        ]),
+        Topic("排查问题", "waveform.path.ecg", .diagnostics, [
+            "悬停没有反应时，检查「通用」里的「悬停展开」和「面板」里的显示器选择。也可从菜单栏右键展开面板。",
+            "任务没有更新时，确认账号监控已开启，然后点击工作台右上角的刷新按钮。",
+            "在「诊断」里查看接入状态和本机服务。导出报告后，请先检查内容再分享。"
+        ])
+    ]
+
+    private var results: [Topic] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Self.topics.filter { topic in
+            term.isEmpty || ([topic.id, topic.destination.rawValue] + topic.steps)
+                .contains { $0.localizedCaseInsensitiveContains(term) }
+        }
+    }
+
+    var body: some View {
+        let matches = results
+        let selected = matches.first { $0.id == selection } ?? matches.first
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Text("使用说明").font(.headline)
+                Spacer()
+                HStack {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("搜索使用说明", text: $query,
+                              prompt: Text("搜索使用说明").foregroundColor(palette.fg.opacity(0.62)))
+                        .textFieldStyle(.plain)
+                    if !query.isEmpty {
+                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain).accessibilityLabel("清空搜索")
+                    }
+                }.padding(7).frame(width: 198).background(palette.fg.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
+            }.padding(.horizontal, 20).frame(height: 60)
+            Divider()
+            if let selected {
+                HStack(spacing: 0) {
+                    VStack(spacing: 3) {
+                        ForEach(matches) { topic in
+                            Button { selection = topic.id } label: {
+                                HStack(spacing: 9) {
+                                    Image(systemName: topic.symbol).frame(width: 18)
+                                    Text(topic.id)
+                                    Spacer()
+                                }.padding(.horizontal, 10).frame(height: 35)
+                                    .background(palette.accent.opacity(topic.id == selected.id ? 0.11 : 0),
+                                                in: RoundedRectangle(cornerRadius: 8))
+                                    .contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                        }
+                        Spacer()
+                    }.padding(12).frame(width: 174)
+                    Divider()
+                    VStack(alignment: .leading, spacing: 18) {
+                        Text(selected.id).font(.system(size: 19, weight: .semibold))
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 16) {
+                                ForEach(selected.steps.indices, id: \.self) { index in
+                                    HStack(alignment: .top, spacing: 10) {
+                                        Text(String(index + 1)).font(.system(size: 11, weight: .semibold))
+                                            .frame(width: 19, height: 19).background(palette.fg.opacity(0.08), in: Circle())
+                                        Text(selected.steps[index]).lineSpacing(4).textSelection(.enabled)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                }
+                            }
+                        }.id(selected.id).scrollBounceBehavior(.basedOnSize)
+                        Button {
+                            dismiss()
+                            navigate(selected.destination)
+                        } label: {
+                            Label("前往「" + selected.destination.rawValue + "」", systemImage: "arrow.right.circle")
+                        }.buttonStyle(.plain).foregroundStyle(palette.accent)
+                    }.padding(24)
+                }
+            } else {
+                ContentUnavailableView("未找到相关说明", systemImage: "magnifyingglass")
+            }
+        }
+        .frame(width: 640, height: 424)
+        .foregroundStyle(palette.fg).background(palette.bg).tint(palette.accent)
+    }
+}

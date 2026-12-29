@@ -59,6 +59,13 @@ import PilotCore
 
     model.requests = []
     model.bridgeReady = true
+    let help = NSHostingView(rootView: HelpView { _ in }.environment(\.palette, model.prefs.theme.effective(false)))
+    help.setFrameSize(help.fittingSize)
+    help.layoutSubtreeIfNeeded()
+    let helpBitmap = help.bitmapImageRepForCachingDisplay(in: help.bounds)!
+    help.cacheDisplay(in: help.bounds, to: helpBitmap)
+    try helpBitmap.representation(using: .png, properties: [:])!.write(to: folder.appendingPathComponent("help.png"))
+
     for section in SectionID.allCases {
         model.section = section
         let frame = NSRect(x: 0, y: 0, width: 840, height: 660)

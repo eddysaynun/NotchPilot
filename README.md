@@ -20,6 +20,8 @@ make install
 
 [版本记录](https://github.com/eddysaynun/NotchPilot/releases) · [发布流程](docs/updates.md) · [MIT 许可](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
 
+在工作台右上角的「更多」菜单或「偏好设置 → 关于」中打开「使用说明」。可离线搜索操作步骤，直接跳转到相应设置。
+
 ## 工作台
 
 “会话活动”按半小时统计写入日志的不同会话数。最近 48 个时间段包含当前时段。将指针移到柱子上可以查看时段起点和活跃会话数。

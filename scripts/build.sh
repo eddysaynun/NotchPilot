@@ -10,10 +10,8 @@ swift build -c release --product NotchPilot
 stage="$(mktemp -d "${TMPDIR:-/tmp}/NotchPilot.XXXXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 app="$stage/NotchPilot.app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/docs" .build/NotchPilot.iconset
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" .build/NotchPilot.iconset
 cp Info.plist "$app/Contents/"
-cp README.md "$app/Contents/Resources/"
-cp docs/list.png docs/sessions.png "$app/Contents/Resources/docs/"
 cp .build/release/NotchPilot "$app/Contents/MacOS/"
 swift scripts/icon.swift .build/NotchPilot.iconset
 iconutil -c icns .build/NotchPilot.iconset -o "$app/Contents/Resources/NotchPilot.icns"
