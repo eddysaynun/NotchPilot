@@ -115,12 +115,13 @@ func verifyAccountQuotas(_ custom: Agent) {
     func quotas(_ agents: [Agent]) -> AccountQuotas { AccountQuotas(monitored: agents, sessions: sessions) }
     check(quotas([.claude]).accounts.isEmpty, "no placeholders for clients without quota data")
     let single = quotas([.claude, custom])
-    check(single.leading == third && single.trailing == nil && single.additional.isEmpty, "one custom quota account")
+    check(single.primary == third && single.additional.isEmpty, "one custom quota account")
     let pair = quotas([.second, .claude, .codex])
-    check(pair.leading == b && pair.trailing == a && pair.additional.isEmpty, "latest quota per monitored account in integration order")
+    check(pair.primary == b && pair.additional == [a], "latest quota per monitored account in integration order")
     let many = quotas([.codex, .claude, .second, custom])
-    check(many.accounts == [a, b, third] && many.additional == [third] && many.additionalWarning, "third quota visible in details and overflow warning")
-    check(!quotas([custom, .codex, .second]).additionalWarning, "overflow warning excludes visible accounts")
+    check(many.accounts == [a, b, third] && many.additional == [b, third] && many.additionalWarning, "third quota visible in details and overflow warning")
+    check(quotas([.second, custom]).additionalWarning, "second account triggers overflow warning")
+    check(!quotas([custom, .codex, .second]).additionalWarning, "overflow warning excludes primary account")
 }
 
 verifyQuotaCountdown()

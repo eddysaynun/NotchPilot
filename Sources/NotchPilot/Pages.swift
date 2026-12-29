@@ -9,7 +9,6 @@ struct PageBar: View {
             TinyButton(icon: "chevron.left", name: "返回") { model.show(.list) }
             Text(title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
             Spacer()
-            if model.splitQuota { PanelActions(model: model).fixedSize() }
         }.frame(height: 42)
     }
 }

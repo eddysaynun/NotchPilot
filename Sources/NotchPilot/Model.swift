@@ -80,8 +80,7 @@ final class Model: ObservableObject {
         self.page = page
         resize()
     }
-    var showsQuota: Bool { headerQuotas?.leading != nil }
-    var splitQuota: Bool { headerQuotas?.trailing != nil }
+    var showsQuota: Bool { headerQuotas?.primary != nil }
     var size: CGSize {
         guard expanded else {
             if toast != nil { return CGSize(width: max(396, gap + 146), height: bar + (hiddenText ? 52 : 72)) }

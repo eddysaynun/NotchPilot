@@ -142,11 +142,10 @@ struct PanelView: View {
     }
 
     private var crown: some View {
-        let quotas = model.headerQuotas
-        return HStack(spacing: 0) {
+        HStack(spacing: 0) {
             Group {
-                if let first = quotas?.leading {
-                    quotaButton(first, alignment: .leading)
+                if let quotas = model.headerQuotas, let primary = quotas.primary {
+                    quotaButton(primary, more: quotas.additional.count, warning: quotas.additionalWarning)
                 } else {
                     HStack(spacing: 5) {
                         BrandMark(tint: model.prefs.theme.signal).frame(width: 14, height: 14)
@@ -155,15 +154,11 @@ struct PanelView: View {
                 }
             }.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             Color.clear.frame(width: model.gap)
-            if let quotas, let second = quotas.trailing {
-                quotaButton(second, alignment: .trailing, more: quotas.additional.count, warning: quotas.additionalWarning)
-            } else {
-                PanelActions(model: model).frame(minWidth: 0, maxWidth: .infinity)
-            }
-        }.padding(.leading, 32).padding(.trailing, quotas?.trailing != nil ? 32 : 26)
+            PanelActions(model: model).frame(minWidth: 0, maxWidth: .infinity)
+        }.padding(.horizontal, 26)
     }
 
-    @ViewBuilder private func quotaButton(_ session: Session, alignment: Alignment, more: Int = 0, warning: Bool = false) -> some View {
+    @ViewBuilder private func quotaButton(_ session: Session, more: Int, warning: Bool) -> some View {
         if let limit = session.limits.first {
             Button { model.show(.quota) } label: {
                 TimelineView(.periodic(from: .now, by: 1)) { clock in
@@ -184,7 +179,7 @@ struct PanelView: View {
                         }
                     }.font(.system(size: 11)).monospacedDigit().lineLimit(1)
                 }
-                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }.help(session.agent.name + " · " + model.prefs.quotaTitle + " · 查看所有账号")
         }
@@ -218,10 +213,6 @@ struct PanelView: View {
                         Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .semibold))
                     }.font(.system(size: 11)).foregroundStyle(soft).padding(.trailing, 9)
                 }
-                if model.splitQuota {
-                    Divider().frame(height: 12).padding(.trailing, 7)
-                    PanelActions(model: model).fixedSize()
-                }
             }.frame(height: PanelMetrics.filters)
             if model.visible.isEmpty {
                 Text(!model.ready ? "正在读取本地会话…" : model.filter == .all ? "过去 24 小时没有会话" : "暂无匹配的会话")
@@ -237,7 +228,7 @@ struct PanelView: View {
     }
 }
 
-struct PanelActions: View {
+private struct PanelActions: View {
     @ObservedObject var model: Model
 
     var body: some View {

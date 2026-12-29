@@ -42,9 +42,8 @@ public struct Limit: Equatable {
 
 public struct AccountQuotas {
     public let accounts: [Session]
-    public var leading: Session? { accounts.first }
-    public var trailing: Session? { accounts.dropFirst().first }
-    public var additional: ArraySlice<Session> { accounts.dropFirst(2) }
+    public var primary: Session? { accounts.first }
+    public var additional: ArraySlice<Session> { accounts.dropFirst() }
     public var additionalWarning: Bool { additional.contains { $0.limits.contains(where: \.isNearLimit) } }
 
     public init(monitored: [Agent], sessions: [Session]) {
