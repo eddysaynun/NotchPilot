@@ -1,0 +1,324 @@
+import SwiftUI
+import PilotCore
+
+let amber = Color(red: 1, green: 0.75, blue: 0.31)
+let soft = Color.white.opacity(0.58)
+extension Phase {
+    var color: Color {
+        switch self {
+        case .waiting: return amber
+        case .running: return .white
+        case .failed: return .red
+        case .done: return .white.opacity(0.8)
+        default: return soft
+        }
+    }
+    var icon: String {
+        switch self {
+        case .waiting: return "questionmark.bubble.fill"
+        case .running: return "waveform"
+        case .failed: return "exclamationmark.triangle.fill"
+        case .done: return "checkmark.circle"
+        case .stopped: return "stop.circle"
+        case .idle: return "clock"
+        }
+    }
+}
+
+func age(_ date: Date, now: Date = Date()) -> String {
+    let seconds = max(0, Int(now.timeIntervalSince(date)))
+    if seconds < 60 { return "刚刚" }
+    if seconds < 3600 { return "\(seconds / 60) 分钟前" }
+    return "\(seconds / 3600) 小时前"
+}
+
+struct Notch: Shape {
+    func path(in r: CGRect) -> Path {
+        let w = r.width, h = r.height
+        let b = min(25, h * 0.44)
+        var path = Path()
+        path.move(to: .zero)
+        path.addQuadCurve(to: CGPoint(x: 10, y: 10), control: CGPoint(x: 10, y: 0))
+        path.addLine(to: CGPoint(x: 10, y: h-b))
+        path.addQuadCurve(to: CGPoint(x: 10+b, y: h), control: CGPoint(x: 10, y: h))
+        path.addLine(to: CGPoint(x: w-10-b, y: h))
+        path.addQuadCurve(to: CGPoint(x: w-10, y: h-b), control: CGPoint(x: w-10, y: h))
+        path.addLine(to: CGPoint(x: w-10, y: 10))
+        path.addQuadCurve(to: CGPoint(x: w, y: 0), control: CGPoint(x: w-10, y: 0))
+        path.closeSubpath()
+        return path
+    }
+}
+
+struct Wave: View {
+    var live: Bool
+    var tint: Color
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1/10, paused: !live || reduceMotion)) { ctx in
+            HStack(spacing: 2) {
+                ForEach(0..<5) { i in
+                    let v = live && !reduceMotion ? sin(ctx.date.timeIntervalSinceReferenceDate * 5 + Double(i) * 1.35) : 0
+                    Capsule().fill(tint).frame(width: 2.6, height: [6,12,17,10,6][i] + v * 3.5)
+                }
+            }
+        }.frame(width: 23, height: 22)
+    }
+}
+
+struct CollapsedView: View {
+    @ObservedObject var model: Model
+    var body: some View {
+        let small = model.prefs.compact
+        let tint = model.prefs.theme.signal
+        HStack(spacing: 0) {
+            HStack(spacing: 5) {
+                if !small { BrandMark(tint: tint).frame(width: 18, height: 18) }
+                Text("\(model.active.count)").monospacedDigit()
+                    .font(.system(size: small ? 12 : 14, weight: .semibold))
+                    .foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.75)
+            }.frame(maxWidth: .infinity)
+            Color.clear.frame(width: model.gap)
+            Group {
+                if model.attention > 0 {
+                    Image(systemName: "bell.fill").foregroundStyle(amber).font(.system(size: small ? 11 : 14))
+                } else {
+                    Wave(live: model.prefs.animate && !model.active.isEmpty,
+                         tint: model.active.isEmpty ? soft : tint).scaleEffect(small ? 0.62 : 1)
+                }
+            }.frame(maxWidth: .infinity)
+        }.padding(.horizontal, 10).accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(model.active.count) 个活跃会话，\(model.attention) 个待处理")
+    }
+}
+
+struct TinyButton: View {
+    var icon: String
+    var name: String
+    var tint: Color = soft
+    var action: () -> Void
+    @State private var over = false
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 13, weight: .medium))
+                .foregroundStyle(over ? .white : tint).frame(width: 26, height: 25)
+                .background(.white.opacity(over ? 0.14 : 0), in: RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).help(name).accessibilityLabel(name).onHover { over = $0 }
+    }
+}
+
+struct PanelView: View {
+    @ObservedObject var model: Model
+    var body: some View {
+        VStack(spacing: 0) {
+            if model.expanded {
+                crown.frame(height: model.bar)
+            } else {
+                CollapsedView(model: model).frame(height: model.bar)
+            }
+            if model.expanded {
+                Group {
+                    switch model.page {
+                    case .list: dashboard
+                    case .quota: QuotaView(model: model)
+                    case .details(let id): Detail(model: model, id: id)
+                    case .approvals:
+                        if let request = model.requests.first { ApprovalView(model: model, request: request).id(request.id) }
+                    }
+                }.padding(.horizontal, 22).frame(maxHeight: .infinity, alignment: .top)
+            } else if let toast = model.toast {
+                Button { model.jump(toast) } label: {
+                    HStack(spacing: 9) {
+                        Image(systemName: toast.phase.icon).foregroundStyle(toast.phase.color)
+                        Text(model.hiddenText ? toast.agent.rawValue : toast.name).fontWeight(.medium).lineLimit(1)
+                        Spacer()
+                        Text(toast.phase.rawValue).foregroundStyle(toast.phase.color).font(.caption)
+                    }.frame(height: 39).padding(.horizontal, 28).contentShape(Rectangle())
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(LinearGradient(colors: [.black, model.expanded ? model.prefs.theme.effective(true).bg : .black], startPoint: .top, endPoint: .bottom))
+        .clipShape(Notch()).contentShape(Notch())
+        .contrast(model.prefs.theme.contrast ? 1.22 : 1)
+        .foregroundStyle(model.prefs.theme.effective(true).fg).buttonStyle(.plain).font(.system(size: 13, design: model.prefs.theme.type.design))
+        .fontDesign(model.prefs.theme.type.design)
+        .environment(\.colorScheme, .dark).environment(\.palette, model.prefs.theme.effective(true))
+        .tint(model.prefs.theme.signal)
+    }
+
+    private var crown: some View {
+        HStack(spacing: 0) {
+            HStack(spacing: 7) {
+                let tint = model.attention > 0 ? amber : model.prefs.theme.signal
+                BrandMark(tint: tint).frame(width: 19, height: 19)
+                Text(productName).font(.system(size: 13, weight: .semibold, design: .rounded)).fixedSize()
+            }.frame(maxWidth: .infinity)
+            Color.clear.frame(width: model.gap)
+            HStack(spacing: 4) {
+                if model.attention > 0 {
+                    Button {
+                        if !model.requests.isEmpty { model.show(.approvals) }
+                        else if let s = model.active.first(where: { $0.phase == .waiting }) { model.jump(s) }
+                    } label: {
+                        HStack(spacing: 4) { Image(systemName: "bell.fill"); Text("\(model.attention)") }
+                            .foregroundStyle(amber).font(.system(size: 12, weight: .semibold))
+                    }.allowsHitTesting(model.expanded)
+                }
+                TinyButton(icon: model.pinned ? "pin.fill" : "pin", name: "固定面板", tint: model.pinned ? model.prefs.theme.signal : soft) { model.pinned.toggle() }
+                TinyButton(icon: "gearshape", name: "面板设置", action: model.menu)
+            }.frame(maxWidth: .infinity)
+        }
+        .padding(.horizontal, 10).contentShape(Rectangle())
+
+    }
+
+    private var dashboard: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                HStack(spacing: 2) {
+                    ForEach(Filter.allCases, id: \.self) { f in
+                        let selected = model.filter == f
+                        Button {
+                            model.filter = f
+                            model.resize()
+                        } label: {
+                            HStack(spacing: 5) {
+                                Text(f.rawValue)
+                                if f == .live {
+                                    Text("\(model.active.count)").monospacedDigit().foregroundStyle(model.prefs.theme.signal)
+                                }
+                            }.font(.system(size: 12, weight: selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? .white : soft).padding(.horizontal, 12).frame(height: 25)
+                                .background(.white.opacity(selected ? 0.14 : 0), in: Capsule())
+                                .contentShape(Capsule())
+                        }
+                    }
+                }.padding(3).background(.white.opacity(0.067), in: Capsule())
+                Spacer()
+                if !model.requests.isEmpty {
+                    Button("待审批 \(model.requests.count)") { model.show(.approvals) }.foregroundStyle(amber)
+                } else {
+                    Button(action: model.manage) {
+                        HStack(spacing: 5) {
+                            Text("工作台")
+                            Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .semibold))
+                        }.font(.system(size: 12)).foregroundStyle(soft)
+                    }
+                }
+            }.padding(.horizontal, 6).frame(height: 52)
+            if model.visible.isEmpty {
+                Text(!model.ready ? "正在读取本地会话…" : model.filter == .all ? "过去 24 小时没有会话" : "暂无匹配的会话")
+                    .foregroundStyle(soft).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(model.visible) { session in SessionRow(model: model, session: session) }
+                    }
+                }.scrollBounceBehavior(.basedOnSize)
+            }
+            if model.prefs.footer {
+                Button { model.show(.quota) } label: {
+                    HStack(spacing: 18) {
+                        ForEach(model.usage) { s in
+                            if let limit = s.limits.first {
+                                HStack(spacing: 6) {
+                                    Ring(tint: model.prefs.theme.signal, value: (model.prefs.remaining ? 100 - limit.used : limit.used) / 100)
+                                        .frame(width: 13, height: 13)
+                                    Text(s.agent.rawValue).foregroundStyle(soft)
+                                    Text(model.prefs.percent(limit)).monospacedDigit().fontWeight(.medium)
+                                }
+                            }
+                        }
+                        Spacer()
+                        HStack(spacing: 5) {
+                            Text(model.prefs.quotaTitle)
+                            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                        }.foregroundStyle(soft)
+                    }.font(.system(size: 12)).padding(.horizontal, 10).frame(height: 45)
+                        .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 14))
+                        .contentShape(Rectangle()).padding(.vertical, 9)
+                }
+            } else { Color.clear.frame(height: 16) }
+        }
+    }
+}
+
+struct Ring: View {
+    let tint: Color
+    let value: Double
+    var body: some View {
+        ZStack {
+            Circle().stroke(tint.opacity(0.22), lineWidth: 2.5)
+            Circle().trim(from: 0, to: value).stroke(tint, style: StrokeStyle(lineWidth: 2.5, lineCap: .round)).rotationEffect(.degrees(-90))
+        }
+    }
+}
+
+struct SessionRow: View {
+    @ObservedObject var model: Model
+    let session: Session
+    @State private var over = false
+
+    private var statusColor: Color {
+        switch session.phase {
+        case .running: return model.prefs.theme.signal
+        case .done: return soft
+        default: return session.phase.color
+        }
+    }
+    private var activity: String {
+        switch session.activity {
+        case "js": return "操作界面"
+        case "wait": return "等待结果"
+        case "apply_patch": return "编辑文件"
+        case "exec", "exec_command": return "执行命令"
+        default: return session.activity
+        }
+    }
+
+    var body: some View {
+        let s = session
+        HStack(spacing: 4) {
+            Button { model.jump(s) } label: {
+                HStack(spacing: 12) {
+                    Avatar(agent: s.agent)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(model.hiddenText ? s.agent.rawValue : s.name).lineLimit(1).font(.system(size: 13, weight: .semibold, design: model.prefs.theme.type.design))
+                        HStack(spacing: 6) {
+                            Text(model.hiddenText ? String(s.thread.suffix(6)) : s.agent.rawValue).foregroundStyle(model.prefs.theme.signal)
+                            if !model.hiddenText && !s.cwd.isEmpty {
+                                Text("·")
+                                Text(s.project).truncationMode(.middle)
+                            }
+                            if s.phase.live && !activity.isEmpty && !model.hiddenText {
+                                Text("·")
+                                Text(activity)
+                            } else {
+                                Text("·")
+                                TimelineView(.periodic(from: .now, by: 30)) { ctx in Text(age(s.updated, now: ctx.date)) }
+                            }
+                        }.lineLimit(1).font(.system(size: 11)).foregroundStyle(soft)
+                    }
+                    Spacer(minLength: 2)
+                    HStack(spacing: 5) {
+                        if s.phase == .running {
+                            Circle().fill(statusColor).frame(width: 6, height: 6).shadow(color: statusColor.opacity(0.5), radius: 3)
+                        } else { Image(systemName: s.phase.icon) }
+                        Text(s.phase.rawValue)
+                    }.font(.system(size: 11, weight: .medium)).foregroundStyle(statusColor)
+                        .padding(.horizontal, 9).frame(height: 22).fixedSize()
+                        .background(statusColor.opacity(s.phase.live ? 0.105 : 0), in: Capsule())
+                }.contentShape(Rectangle())
+            }
+            TinyButton(icon: "chevron.right", name: "会话详情") { model.show(.details(s.id)) }
+        }.padding(.leading, 9).padding(.trailing, 3).frame(height: 58)
+            .background(.white.opacity(over ? 0.09 : 0), in: RoundedRectangle(cornerRadius: 14))
+            .frame(height: 62).onHover { over = $0 }
+            .contextMenu {
+                Button("复制会话 ID") { model.copy(s.thread) }
+                Button("在访达中打开") { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: s.cwd) }.disabled(s.cwd.isEmpty)
+            }
+    }
+}

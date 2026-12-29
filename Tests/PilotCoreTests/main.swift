@@ -1,0 +1,114 @@
+import Foundation
+import PilotCore
+
+func check(_ ok: Bool, _ label: String) {
+    guard ok else {
+        FileHandle.standardError.write(Data(("FAIL " + label + "\n").utf8))
+        exit(1)
+    }
+    print("PASS", label)
+}
+
+func json(_ obj: JSON) throws -> Data { try JSONSerialization.data(withJSONObject: obj) }
+
+func verifyFiles() throws {
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let base = home.appendingPathComponent(".codex/sessions/2026/01/01")
+    try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+    let id = UUID().uuidString
+    let url = base.appendingPathComponent("rollout-" + id + ".jsonl")
+    let index = home.appendingPathComponent(".codex/session_index.jsonl")
+    try json(["id": id, "thread_name": "Test"]).write(to: index)
+    let monitor = Monitor(home: home)
+    var data = Data()
+    func event(_ name: String, _ other: JSON = [:]) throws -> Data {
+        var p = other
+        p["type"] = name
+        return try json(["type": "event_msg", "payload": p]) + Data([10])
+    }
+    data += try event("task_started")
+    data += try event("user_message", ["message": "foo"])
+    data += try event("token_count", ["rate_limits": ["primary": ["window_minutes": 300, "used_percent": 32.5]]])
+    data += Data("bad-data\n".utf8)
+    let done = try event("task_complete", ["last_agent_message": "完成"])
+    data += done.dropLast(3)
+    try data.write(to: url)
+    var s = monitor.poll().first!
+    check(s.phase == .running && s.prompt == "foo" && s.title == "Test", "partial line, corrupt input and title")
+    check(s.activitySlots.count == 1, "coalesce activity within a half hour")
+    check(s.limits.first?.used == 32.5, "quota parsing")
+    let file = try FileHandle(forWritingTo: url)
+    try file.seekToEnd()
+    try file.write(contentsOf: done.suffix(3))
+    try file.close()
+    s = monitor.poll().first!
+    check(s.phase == .done && s.reply == "完成", "incremental completion")
+    check(monitor.poll(disabled: [.codex]).isEmpty, "disabled monitor clears loaded sessions")
+    check(monitor.poll(force: true).first?.title == "Test", "re-enabled monitor reads old directories")
+    try event("task_started").write(to: url, options: .atomic)
+    s = monitor.poll().first!
+    check(s.phase == .running && s.reply.isEmpty, "file rotation")
+    check(monitor.poll(now: Date().addingTimeInterval(920)).first?.phase == .idle, "inactive session")
+    try FileManager.default.removeItem(at: url)
+    check(monitor.poll().isEmpty, "removed transcript")
+
+    var claude = Session(agent: .claude, thread: id)
+    claude.ingest(["type": "user","message": ["content": "hello"]], at: Date())
+    claude.ingest(["type":"assistant", "message":["content":[["type":"tool_use","name":"AskUserQuestion"]]]], at: Date())
+    check(claude.phase == .waiting, "Claude waiting")
+    claude.ingest(["type": "assistant", "message": ["stop_reason": "end_turn", "content": [["type": "text","text":"OK"]]]], at: Date())
+    check(claude.phase == .done && claude.reply == "OK", "Claude completion")
+    let config = HookConfig(agent: .claude, home: home, executable: "/tmp/Test App")
+    try FileManager.default.createDirectory(at: config.url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let existing: JSON = ["test": true, "hooks": ["Stop": [["hooks": [["command": "keep"]]]]]]
+    try json(existing).write(to: config.url)
+    try config.setEnabled(true)
+    try config.setEnabled(true)
+    check(config.enabled, "enable hook twice")
+    try config.setEnabled(false)
+    let restored = try JSONSerialization.jsonObject(with: Data(contentsOf: config.url)) as! NSDictionary
+    check(restored.isEqual(to: existing) && !config.enabled, "preserve unrelated hooks and settings")
+
+    let question: JSON = ["hook_event_name":"PreToolUse", "tool_name":"AskUserQuestion",
+                          "tool_input": ["questions": [["question": "Which?", "options": [["label":"Swift"]]]]]]
+    let bytes = try json(question)
+    check(Approval(agent: .codex, bytes: bytes) == nil, "ignore unsupported event")
+    let request = Approval(agent: .claude, bytes: bytes)!
+    let answer = request.response(allow: true, answers: ["Which?":"Swift"])
+    check(request.response(allow: true) == nil && answer != nil && String(decoding: answer!, as: UTF8.self).contains("answers"), "require explicit answers")
+}
+
+try verifyFiles()
+if CommandLine.arguments.contains("--live") {
+    let now = Date()
+    let monitor = Monitor()
+    let sessions = monitor.poll()
+    print("Loaded", sessions.count, "sessions in", -now.timeIntervalSinceNow, "s")
+    for agent in Agent.allCases {
+        let group = sessions.filter { $0.agent == agent }
+        print(agent.rawValue, group.count, "total,", group.filter { $0.phase.live }.count, "active, quota:", group.first?.limits.map(\.used) ?? [])
+    }
+    let start = Date()
+    _ = monitor.poll()
+    print("Next read:", -start.timeIntervalSinceNow, "s")
+}
+
+let name = "pilot-check-\(getpid())"
+let bridge = Bridge(name: name)
+let fixture = try json(["hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":["command":"pwd"]])
+check(bridge.request(agent: .codex, bytes: fixture) == nil, "no server leaves default prompt intact")
+check(bridge.listen { request, reply in
+    reply(request.agent == .claude ? nil : request.response(allow: request.agent == .second))
+}, "private test socket")
+DispatchQueue.global().async {
+    for (agent, match) in [(Agent.codex,"deny"),(.second,"allow"),(.claude,"")] {
+        let result = bridge.request(agent: agent, bytes: fixture)
+        let value = String(decoding: result ?? Data(), as: UTF8.self)
+        check(result != nil && (match.isEmpty ? value.isEmpty : value.contains(match)), "IPC " + agent.rawValue)
+    }
+    try? FileManager.default.removeItem(at: FileManager.default.temporaryDirectory.appendingPathComponent(name + ".sock"))
+    exit(0)
+}
+DispatchQueue.main.asyncAfter(deadline: .now() + 5) { check(false, "IPC timeout") }
+dispatchMain()

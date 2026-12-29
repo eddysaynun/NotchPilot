@@ -1,0 +1,439 @@
+import SwiftUI
+import PilotCore
+import ServiceManagement
+
+enum SectionID: String, CaseIterable {
+    case sessions = "工作台", usage = "用量", integrations = "接入"
+    case general = "通用", theme = "外观", display = "面板", notifications = "通知", sound = "声音"
+    case shortcuts = "快捷键", diagnostics = "诊断", about = "关于"
+    var symbol: String {
+        switch self {
+        case .theme: return "circle.lefthalf.filled"
+        case .general: return "gearshape"
+        case .sessions: return "square.grid.2x2"
+        case .integrations: return "point.3.connected.trianglepath.dotted"
+        case .notifications: return "bell"
+        case .display: return "macbook"
+        case .sound: return "speaker.wave.2"
+        case .usage: return "chart.bar"
+        case .shortcuts: return "keyboard"
+        case .diagnostics: return "waveform.path.ecg"
+        case .about: return "info.circle"
+        }
+    }
+    var settings: Bool { self != .sessions && self != .usage && self != .integrations }
+}
+
+struct ManagerView: View {
+    @ObservedObject var model: Model
+    @Environment(\.colorScheme) private var scheme
+    @State private var hover: SectionID?
+    private var dark: Bool { scheme == .dark }
+    private var palette: Palette { model.prefs.theme.effective(dark) }
+    private var accent: Color { palette.accent }
+    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.3.0" }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            navigation
+            if model.section == .sessions {
+                SessionsView(model: model)
+            } else {
+                HStack(alignment: .top, spacing: 0) {
+                    if model.section.settings { preferencesNav }
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 18) {
+                            if model.section != .about {
+                                Text(model.section == .integrations ? "接入管理" : model.section == .usage ? "账号用量" : model.section.rawValue)
+                                    .font(.system(size: 21, weight: .semibold))
+                            }
+                            switch model.section {
+                            case .theme: ThemeSettings(theme: $model.prefs.theme)
+                            case .general: general
+                            case .integrations: integrations
+                            case .notifications: notifications
+                            case .display: display
+                            case .sound: sound
+                            case .usage: usage
+                            case .shortcuts: shortcuts
+                            case .diagnostics: diagnostics
+                            case .about: about
+                            case .sessions: EmptyView()
+                            }
+                        }.frame(maxWidth: 720, alignment: .leading).padding(.horizontal, 28)
+                            .padding(.top, 18).padding(.bottom, 26).frame(maxWidth: .infinity)
+                    }.scrollBounceBehavior(.basedOnSize).id(model.section)
+                }
+            }
+        }
+        .background(palette.bg)
+        .foregroundStyle(palette.fg)
+        .environment(\.palette, palette)
+        .fontDesign(model.prefs.theme.type.design)
+        .ignoresSafeArea().tint(accent)
+        .toggleStyle(.switch).controlSize(.small)
+        .font(.system(size: 13, design: model.prefs.theme.type.design))
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.readServices() }
+        .background {
+            Button("") { NSApp.keyWindow?.performClose(nil) }.keyboardShortcut("w").hidden()
+        }
+    }
+
+    private var navigation: some View {
+        HStack(spacing: 8) {
+            BrandMark(tint: accent).frame(width: 24, height: 24)
+            Text(productName).font(.system(size: 17, weight: .bold, design: .rounded))
+            Spacer()
+            ForEach([SectionID.sessions, .usage, .integrations, .general], id: \.self) { section in
+                let selected = section == model.section || (section == .general && model.section.settings)
+                Button { model.section = section } label: {
+                    Text(section == .general ? "偏好设置" : section.rawValue)
+                        .font(.system(size: 13, weight: selected ? .semibold : .medium, design: model.prefs.theme.type.design))
+                        .foregroundStyle(selected ? accent : palette.fg.opacity(model.prefs.theme.secondaryOpacity))
+                        .padding(.horizontal, 12).frame(height: 31)
+                        .background(accent.opacity(selected ? 0.11 : hover == section ? 0.06 : 0), in: Capsule())
+                        .contentShape(Capsule())
+                }.buttonStyle(.plain).onHover { hover = $0 ? section : nil }
+            }
+            Spacer()
+            Button(action: model.refresh) {
+                Image(systemName: "arrow.clockwise").frame(width: 25, height: 28)
+            }.buttonStyle(.plain).help("刷新会话").disabled(model.refreshing)
+            Menu {
+                Button("关于 NotchPilot") { model.section = .about }
+                Button("诊断") { model.section = .diagnostics }
+                Divider()
+                Button("退出 NotchPilot") { NSApp.terminate(nil) }.keyboardShortcut("q")
+            } label: {
+                Image(systemName: "ellipsis.circle").frame(width: 24, height: 28)
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("更多")
+        }.font(.system(size: 15)).padding(.leading, 89).padding(.trailing, 26).frame(height: 65)
+    }
+
+    private var preferencesNav: some View {
+        VStack(spacing: 3) {
+            ForEach(SectionID.allCases.filter(\.settings), id: \.self) { section in
+                let selected = section == model.section
+                Button { model.section = section } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: section.symbol).frame(width: 18)
+                        Text(section.rawValue).fontWeight(selected ? .semibold : .regular)
+                        Spacer()
+                    }.foregroundStyle(selected ? accent : palette.fg.opacity(model.prefs.theme.secondaryOpacity))
+                        .padding(.horizontal, 13).frame(height: 37)
+                        .background(accent.opacity(selected ? 0.10 : hover == section ? 0.04 : 0), in: RoundedRectangle(cornerRadius: 10))
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain).onHover { hover = $0 ? section : nil }
+            }
+            Spacer()
+        }.frame(width: 142).padding(.leading, 24).padding(.top, 18)
+    }
+
+    @ViewBuilder private var general: some View {
+        GroupBoxView("启动与交互") {
+            Row("power", "登录时启动") {
+                if model.startup == .requiresApproval {
+                    Button("打开登录项") { SMAppService.openSystemSettingsLoginItems() }
+                } else {
+                    Switch(label: "登录时启动", value: Binding(get: { model.startup == .enabled }, set: model.changeLogin))
+                }
+            }
+            Divider()
+            Row("cursorarrow.motionlines", "悬停展开") { Switch(label: "悬停展开", value: $model.prefs.hover) }
+            if model.prefs.hover {
+                Divider()
+                Row("timer", "展开延迟") {
+                    Picker("展开延迟", selection: $model.prefs.hoverDelay) {
+                        Text("快速").tag(0.08)
+                        Text("标准").tag(0.18)
+                        Text("稍慢").tag(0.45)
+                    }.labelsHidden().pickerStyle(.segmented).frame(width: 174)
+                }
+            }
+        }
+        GroupBoxView("隐私") {
+            Row("eye.slash", "隐藏会话内容", "隐藏标题、项目名称和消息正文") {
+                Switch(label: "隐藏会话内容", value: $model.prefs.privacy)
+            }
+        }
+    }
+
+    @ViewBuilder private var integrations: some View {
+        GroupBoxView("会话来源") {
+            ForEach(Agent.allCases, id: \.self) { agent in
+                if agent != .codex { Divider() }
+                HStack(spacing: 12) {
+                    Avatar(agent: agent)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(agent.rawValue).fontWeight(.medium)
+                        Text("~/" + agent.folder + (agent == .claude ? "/projects" : "/sessions"))
+                            .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    let count = model.sessions.filter { $0.agent == agent }.count
+                    if !model.prefs.disabled.contains(agent) {
+                        Text(count == 0 ? "暂无会话" : "\(count) 个会话").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Switch(label: "监控 " + agent.rawValue, value: Binding(get: {
+                        !model.prefs.disabled.contains(agent)
+                    }, set: { enable in
+                        if enable { model.prefs.disabled.remove(agent) }
+                        else { model.prefs.disabled.insert(agent) }
+                    }))
+                }.frame(minHeight: 62)
+            }
+        }
+        GroupBoxView("审批接入") {
+            ForEach(Agent.allCases, id: \.self) { agent in
+                if agent != .codex { Divider() }
+                Row("checkmark.shield", agent.rawValue) {
+                    Switch(label: "审批 " + agent.rawValue, value: Binding(get: {
+                        model.integrated.contains(agent)
+                    }, set: { model.changeHook(agent, enable: $0) })).disabled(!model.bridgeReady && !model.integrated.contains(agent))
+                }
+            }
+        }
+        Text(model.bridgeReady ? "审批需要单独接入。启用前请先关闭其他应用的同类审批。" : "审批服务不可用，请检查诊断页。")
+            .font(.caption).foregroundStyle(.secondary).padding(.top, -9)
+    }
+
+    @ViewBuilder private var notifications: some View {
+        GroupBoxView {
+            Row("bell", "显示面板通知") { Switch(label: "显示面板通知", value: $model.prefs.notify) }
+            Divider()
+            Row("timer", "停留时间") {
+                Picker("停留时间", selection: $model.prefs.seconds) {
+                    ForEach([3, 5, 8, 10], id: \.self) { Text("\($0) 秒").tag($0) }
+                }.labelsHidden().frame(width: 93)
+            }.disabled(!model.prefs.notify)
+        }
+        GroupBoxView("通知事件") {
+            Row("checkmark.circle", "任务完成") { Switch(label: "任务完成", value: $model.prefs.done) }
+            Divider()
+            Row("bubble.left", "等待回复") { Switch(label: "等待回复", value: $model.prefs.waiting) }
+            Divider()
+            Row("exclamationmark.triangle", "任务出错") { Switch(label: "任务出错", value: $model.prefs.failed) }
+        }.disabled(!model.prefs.notify)
+        Button("发送测试通知", action: model.previewToast).controlSize(.regular)
+    }
+
+    @ViewBuilder private var display: some View {
+        PanelPreview(model: model)
+        GroupBoxView {
+            Row("rectangle.compress.vertical", "收起尺寸") {
+                Picker("收起尺寸", selection: $model.prefs.compact) {
+                    Text("紧凑").tag(true)
+                    Text("标准").tag(false)
+                }.labelsHidden().pickerStyle(.segmented).frame(width: 139)
+            }
+            Divider()
+            Row("waveform", "波形与展开动画") { Switch(label: "波形与展开动画", value: $model.prefs.animate) }
+            Divider()
+            Row("list.bullet", "最多显示") {
+                Picker("最多显示", selection: $model.prefs.rows) {
+                    ForEach(3...7, id: \.self) { Text("\($0) 行").tag($0) }
+                }.labelsHidden().frame(width: 85)
+            }
+        }
+        GroupBoxView("显示器") {
+            Row("display", "面板位置") {
+                Picker("面板位置", selection: $model.prefs.primary) {
+                    Text("优先刘海屏").tag(false)
+                    Text("主显示器").tag(true)
+                }.labelsHidden().frame(width: 125)
+            }
+        }
+    }
+
+    @ViewBuilder private var sound: some View {
+        GroupBoxView {
+            Row("speaker.wave.2", "提醒音") { Switch(label: "提醒音", value: $model.prefs.sound) }
+            Divider()
+            Row("speaker", "音量") {
+                Slider(value: $model.prefs.volume, in: 0...1).frame(width: 153).accessibilityLabel("音量")
+                Text("\(Int((100 * model.prefs.volume).rounded()))%").monospacedDigit().frame(width: 42, alignment: .trailing)
+            }
+        }
+        GroupBoxView("系统音效") {
+            ForEach(["Pop","Glass","Tink","Ping","Purr","Submarine"], id: \.self) { name in
+                if name != "Pop" { Divider() }
+                Button {
+                    model.prefs.chime = name
+                    model.prefs.play(test: true)
+                } label: {
+                    HStack {
+                        Image(systemName: "checkmark").foregroundStyle(Color.accentColor).opacity(model.prefs.chime == name ? 1 : 0)
+                        Text(name)
+                        Spacer()
+                        Image(systemName: "play.circle").foregroundStyle(.secondary)
+                    }.frame(height: 42).contentShape(Rectangle())
+                }.buttonStyle(.plain).help("选择并试听")
+            }
+        }
+    }
+
+    @ViewBuilder private var usage: some View {
+        GroupBoxView {
+            Row("chart.bar", "在刘海面板显示额度") { Switch(label: "在刘海面板显示额度", value: $model.prefs.footer) }
+            Divider()
+            Row("percent", "显示方式") {
+                Picker("显示方式", selection: $model.prefs.remaining) {
+                    Text("已用").tag(false)
+                    Text("剩余").tag(true)
+                }.labelsHidden().pickerStyle(.segmented).frame(width: 120)
+            }
+        }
+        if model.usage.isEmpty {
+            Text("近期会话未报告额度").foregroundStyle(.secondary)
+        }
+        ForEach(model.usage) { session in
+            GroupBoxView {
+                HStack {
+                    Avatar(agent: session.agent)
+                    Text(session.agent.rawValue).fontWeight(.semibold)
+                    Spacer()
+                    Text("更新于 " + session.limitDate.formatted(date: .omitted, time: .shortened)).foregroundStyle(.secondary).font(.caption)
+                }.frame(height: 56)
+                ForEach(session.limits, id: \.minutes) { limit in
+                    Divider()
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text(limit.label + model.prefs.quotaTitle)
+                            Spacer()
+                            Text(model.prefs.percent(limit)).font(.system(size: 17, weight: .semibold, design: .rounded))
+                        }
+                        Meter(limit: limit, agent: session.agent, remaining: model.prefs.remaining)
+                        if let date = limit.resets {
+                            Text(date < Date() ? "已到重置时间，等待同步" : date.formatted(.dateTime.month().day().hour().minute()) + " 重置")
+                                .foregroundStyle(.secondary).font(.caption)
+                        }
+                    }.padding(.vertical, 13)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var shortcuts: some View {
+        GroupBoxView("全局") {
+            Row("keyboard", "展开或收起刘海") {
+                Picker("展开或收起刘海", selection: $model.prefs.hotkey) {
+                    ForEach(Hotkey.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.labelsHidden().frame(width: 115)
+            }
+        }
+        if model.keyConflict { Text("快捷键无法注册，请换一个组合。").foregroundStyle(.orange) }
+        GroupBoxView("当前窗口") {
+            Row("chevron.up", "收起刘海面板") { Text("Esc").foregroundStyle(.secondary) }
+            Divider()
+            Row("xmark", "关闭管理窗口") { Text("⌘ W").foregroundStyle(.secondary) }
+            Divider()
+            Row("power", "退出 NotchPilot") { Text("⌘ Q").foregroundStyle(.secondary) }
+        }
+    }
+
+    @ViewBuilder private var diagnostics: some View {
+        GroupBoxView("本机服务") {
+            Row("waveform.path.ecg", "会话监控") { Text(model.ready ? "运行中" : "正在读取") }
+            Divider()
+            Row("checkmark.shield", "审批服务") { Text(model.bridgeReady ? "运行中" : "不可用") }
+            Divider()
+            Row("keyboard", "全局快捷键") { Text(model.keyConflict ? "注册失败" : model.prefs.hotkey.rawValue) }
+        }
+        GroupBoxView("日志目录") {
+            ForEach(Agent.allCases, id: \.self) { agent in
+                if agent != .codex { Divider() }
+                let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(agent.folder + (agent == .claude ? "/projects" : "/sessions"))
+                Row("folder", agent.rawValue) {
+                    if FileManager.default.isReadableFile(atPath: url.path) {
+                        Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                    } else { Text("不可用").foregroundStyle(.secondary) }
+                }
+            }
+        }
+        Button("导出诊断报告…", action: export).controlSize(.regular)
+    }
+
+    private func export() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "NotchPilot.txt"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let counts = Agent.allCases.map { agent in
+            let rows = model.sessions.filter { $0.agent == agent }
+            return "\(agent.rawValue)  \(rows.count) 个会话，\(rows.filter { $0.phase.live }.count) 个活跃，审批接入 \(model.integrated.contains(agent))"
+        }
+        let report = ["NotchPilot \(version)", ProcessInfo.processInfo.operatingSystemVersionString,
+                      "审批服务可用 \(model.bridgeReady)", "快捷键冲突 \(model.keyConflict)"] + counts
+        do { try report.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8) }
+        catch { NSAlert(error: error).runModal() }
+    }
+
+    @ViewBuilder private var about: some View {
+        VStack(spacing: 8) {
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 96, height: 96)
+            Text("NotchPilot").font(.system(size: 23, weight: .bold, design: .rounded))
+            Text("v" + version).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity).padding(.vertical, 22)
+        GroupBoxView {
+            Row("desktopcomputer", "运行方式") { Text("本机运行").foregroundStyle(.secondary) }
+            Divider()
+            Row("internaldrive", "会话数据") { Text("只读本地日志").foregroundStyle(.secondary) }
+        }
+        GroupBoxView {
+            Row("book", "使用说明") { Button("打开") { if let url = Bundle.main.url(forResource: "README", withExtension: "md") { NSWorkspace.shared.open(url) } } }
+            Divider()
+            Row("folder", "应用位置") { Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) } }
+            Divider()
+            Row("doc.text", "诊断报告") { Button("导出…", action: export) }
+        }
+    }
+}
+
+private struct GroupBoxView<Content: View>: View {
+    let title: String
+    let content: Content
+    @Environment(\.palette) private var palette
+    init(_ title: String = "", @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !title.isEmpty { Text(title).font(.system(size: 13, weight: .semibold)).padding(.leading, 3) }
+            VStack(spacing: 0) { content }.padding(.horizontal, 15)
+                .background(palette.fg.opacity(0.04), in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.065)))
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct Row<Content: View>: View {
+    let icon: String
+    let title: String
+    let subtitle: String
+    let content: Content
+    init(_ icon: String, _ title: String, _ subtitle: String = "", @ViewBuilder content: () -> Content) {
+        self.icon = icon
+        self.title = title
+        self.subtitle = subtitle
+        self.content = content()
+    }
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon).font(.system(size: 14)).frame(width: 19)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                if !subtitle.isEmpty { Text(subtitle).font(.caption).foregroundStyle(.secondary) }
+            }
+            Spacer()
+            content
+        }.frame(minHeight: subtitle.isEmpty ? 46 : 61)
+    }
+}
+
+private struct Switch: View {
+    let label: String
+    @Binding var value: Bool
+    var body: some View {
+        Toggle(label, isOn: $value).labelsHidden().accessibilityLabel(label).controlSize(.regular)
+    }
+}
