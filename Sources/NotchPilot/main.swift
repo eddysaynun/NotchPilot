@@ -40,7 +40,7 @@ if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--preview" {
 let lockURL = FileManager.default.temporaryDirectory.appendingPathComponent("notch-pilot.lock")
 let lockFD = open(lockURL.path, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
 guard lockFD >= 0 && flock(lockFD, LOCK_EX | LOCK_NB) == 0 else { exit(0) }
-let controller = Controller()
+let controller = MainActor.assumeIsolated { Controller() }
 app.setActivationPolicy(.accessory)
 app.delegate = controller
 app.run()

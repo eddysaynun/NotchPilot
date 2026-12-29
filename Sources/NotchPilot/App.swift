@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import PilotCore
+@preconcurrency import PilotCore
 import Carbon.HIToolbox
 import ServiceManagement
 
@@ -19,6 +19,7 @@ final class Panel: NSPanel {
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 }
 
+@MainActor
 final class Controller: NSObject, NSApplicationDelegate {
     let model = Model()
     private let monitor = Monitor()
@@ -79,6 +80,7 @@ final class Controller: NSObject, NSApplicationDelegate {
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
             button.action = #selector(statusClicked)
         }
+        model.updates.startIfPackaged()
         setupKey()
         screenChanged()
         NotificationCenter.default.addObserver(self, selector: #selector(screenChanged),
@@ -103,8 +105,12 @@ final class Controller: NSObject, NSApplicationDelegate {
         }
         poll(force: true)
         if CommandLine.arguments.contains("--settings") { openManager(.theme) }
-        Timer.scheduledTimer(withTimeInterval: 1.6, repeats: true) { [weak self] _ in self?.poll() }.tolerance = 0.3
-        timer = Timer.scheduledTimer(withTimeInterval: 0.09, repeats: true) { [weak self] _ in self?.hover() }
+        Timer.scheduledTimer(withTimeInterval: 1.6, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.poll() }
+        }.tolerance = 0.3
+        timer = Timer.scheduledTimer(withTimeInterval: 0.09, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.hover() }
+        }
         timer?.tolerance = 0.025
     }
 
@@ -139,6 +145,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         guard let callback = pending.removeValue(forKey: id) else { return }
         callback(result)
         model.requests.removeAll { $0.id == id }
+        model.updates.resumeIfSafe()
         if model.requests.isEmpty && model.page == .approvals {
             if model.pinned { model.show(.list) } else { collapse() }
         }
@@ -157,8 +164,8 @@ final class Controller: NSObject, NSApplicationDelegate {
         polling = true
         let agents = model.prefs.monitored
         let began = Date()
-        queue.async {
-            let sessions = self.monitor.poll(force: force, agents: agents)
+        queue.async { [monitor] in
+            let sessions = monitor.poll(force: force, agents: agents)
             DispatchQueue.main.async { self.publish(sessions, began: began) }
         }
     }
@@ -371,7 +378,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         defer { showingMenu = false }
         let menu = NSMenu()
         for (label, key) in [("管理 NotchPilot…", "manage"), (model.expanded ? "收起面板" : "展开面板", "toggle"),
-                             ("刷新会话", "refresh"), ("退出 NotchPilot", "quit")] {
+                             ("刷新会话", "refresh"), ("检查更新…", "updates"), ("退出 NotchPilot", "quit")] {
             if key == "quit" { menu.addItem(.separator()) }
             let option = menu.addItem(withTitle: label, action: #selector(selectOption(_:)), keyEquivalent: "")
             option.target = self
@@ -385,6 +392,9 @@ final class Controller: NSObject, NSApplicationDelegate {
         case "quit": NSApp.terminate(nil)
         case "toggle": toggle()
         case "refresh": poll(force: true)
+        case "updates":
+            openManager(.about)
+            model.updates.check()
         default: openManager()
         }
     }

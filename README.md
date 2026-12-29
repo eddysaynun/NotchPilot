@@ -4,6 +4,22 @@ macOS 14+ 的原生 SwiftUI / AppKit 刘海面板。通过本地日志监控多�
 
 <img src="docs/list.png" width="458" alt="示例会话和已用额度">
 
+## 安装与更新
+
+目前提供源码安装。需要 macOS 14+ 和带 Swift 6 的 Xcode 或 Command Line Tools。首次构建会通过 SwiftPM 下载锁定版本的 Sparkle。
+
+```sh
+git clone https://github.com/eddysaynun/NotchPilot.git
+cd NotchPilot
+make install
+```
+
+`make install` 运行检查并替换、启动 `~/Applications/NotchPilot.app`。从源码升级可在干净的 main 分支执行 `make update`，只允许快进拉取。升级前请处理待审批请求。
+
+「偏好设置 → 关于」可手动检查更新或开启「自动更新」。默认关闭。开启后 Sparkle 每天检查一次，后台下载经签名的正式版，正常退出时安装。待审批时暂缓升级。更新请求访问 GitHub，不发送会话日志或账号额度。首个正式包发布前，更新清单为空。应用内升级面向 Apple 芯片，Intel Mac 可从源码更新。
+
+[版本记录](https://github.com/eddysaynun/NotchPilot/releases) · [发布流程](docs/updates.md) · [MIT 许可](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
+
 ## 工作台
 
 “会话活动”按半小时统计写入日志的不同会话数。最近 48 个时间段包含当前时段。将指针移到柱子上可以查看时段起点和活跃会话数。
@@ -72,7 +88,7 @@ macOS 14+ 的原生 SwiftUI / AppKit 刘海面板。通过本地日志监控多�
 
 读取 24 小时内更新的 JSONL 和 Codex 的 `session_index.jsonl`。约每 1.6 秒增量读取，约每 25 秒重新发现旧日期目录中恢复的会话。运行中的会话连续 15 分钟没有日志时标记为「无更新」。Codex 额度跟随 token_count 事件变化。上下文百分比按最近一次请求的 token 总量估算。
 
-日志格式会随客户端版本变化。首次启动和休眠后可能需要几秒同步。脚本调用、挂起和部分异步提问未必有明确的等待或完成事件。Codex 的会话跳转依赖桌面端接受链接，可能只激活窗口。B 未运行时先打开本机的 ChatGPT B 启动器。终端暂不定位具体标签页。未实现原版所有代理、手机转发和远程通知。
+日志格式会随客户端版本变化。首次启动和休眠后可能需要几秒同步。脚本调用、挂起和部分异步提问未必有明确的等待或完成事件。Codex 的会话跳转依赖桌面端接受链接，可能只激活窗口。B 未运行时先打开本机的 ChatGPT B 启动器。终端暂不定位具体标签页。暂不支持手机转发和远程通知。
 
 ## 可选审批
 
@@ -87,16 +103,19 @@ macOS 14+ 的原生 SwiftUI / AppKit 刘海面板。通过本地日志监控多�
 
 ## 构建与验证
 
-安装 Apple Command Line Tools，使用 Swift 5.10 或更新版本。无需第三方包。检查程序使用临时目录和独立的测试套接字，默认不访问真实日志。
+| 命令 | 用途 |
+| --- | --- |
+| `make test` | 使用临时目录、模拟日志和独立套接字运行核心检查 |
+| `make build` | 生成本地签名的 `dist/NotchPilot.zip` |
+| `make dmg` | 生成仅供本机测试的 `-local.dmg` 和 SHA-256 文件 |
+| `make test-updates` | 在 Apple 芯片 Mac 上用临时密钥、本机服务和一次性 App 验证自动升级 |
 
-```sh
-swift run -c release PilotChecks
-swift run -c release PilotChecks --live
-./scripts/build.sh --install
-```
+如需检查本机真实日志，运行 `swift run -c release PilotChecks --live`。构建后可用 `.build/release/NotchPilot --preview docs` 从示例数据生成截图。
 
-使用 `--install` 会退出旧版本，替换并启动 `~/Applications/NotchPilot.app`。不带参数运行 `./scripts/build.sh` 只生成 `dist/NotchPilot.zip`，构建目录不会保留第二份应用。应用使用本地 ad hoc 签名，仅用于本机。卸载前若启用了审批或登录启动，请在管理窗口中关闭它们。使用示例数据重新生成截图可执行以下命令。
+卸载前请在管理窗口中关闭审批、Claude Code 额度同步和登录启动，再移除应用。
 
-```sh
-.build/release/NotchPilot --preview docs
-```
+## 许可
+
+Copyright © 2026 NotchPilot contributors. [MIT License](LICENSE).
+
+应用内的「关于 → 开源许可」包含项目许可、第三方声明和 Sparkle 随附的完整许可。

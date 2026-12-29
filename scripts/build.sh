@@ -17,8 +17,22 @@ cp docs/list.png docs/sessions.png "$app/Contents/Resources/docs/"
 cp .build/release/NotchPilot "$app/Contents/MacOS/"
 swift scripts/icon.swift .build/NotchPilot.iconset
 iconutil -c icns .build/NotchPilot.iconset -o "$app/Contents/Resources/NotchPilot.icns"
-codesign --force --sign - "$app"
-codesign --verify --strict "$app"
+cp LICENSE "$app/Contents/Resources/LICENSE.txt"
+cp THIRD_PARTY_NOTICES.md "$app/Contents/Resources/"
+cp .build/artifacts/sparkle/Sparkle/LICENSE "$app/Contents/Resources/Sparkle-LICENSE.txt"
+framework="$app/Contents/Frameworks/Sparkle.framework"
+mkdir -p "$(dirname "$framework")"
+ditto .build/release/Sparkle.framework "$framework"
+sign_args=(--force --sign "${NOTCHPILOT_SIGN_IDENTITY:--}")
+if [[ -n "${NOTCHPILOT_SIGN_IDENTITY:-}" ]]; then
+    sign_args+=(--options runtime --timestamp)
+fi
+for tool in "$framework"/Versions/B/{Autoupdate,Updater.app,XPCServices/*.xpc}; do
+    codesign "${sign_args[@]}" "$tool"
+done
+codesign "${sign_args[@]}" "$framework"
+codesign "${sign_args[@]}" "$app"
+codesign --verify --deep --strict "$app"
 
 if [[ "${1:-}" != --install ]]; then
     mkdir -p dist
@@ -62,6 +76,6 @@ if files.fileExists(atPath: target.path) {
     try files.moveItem(at: source, to: target)
 }
 SWIFT
-codesign --verify --strict "$target"
+codesign --verify --strict --deep "$target"
 open "$target"
 echo "$target"

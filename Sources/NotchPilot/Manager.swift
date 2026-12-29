@@ -24,7 +24,13 @@ enum SectionID: String, CaseIterable {
     var settings: Bool { self != .sessions && self != .usage && self != .integrations }
 }
 
+@MainActor
 struct ManagerView: View {
+    @ObservedObject private var updates: UpdateController
+    init(model: Model) {
+        self.model = model
+        self.updates = model.updates
+    }
     static let leadingInset: CGFloat = 24
     @ObservedObject var model: Model
     @Environment(\.colorScheme) private var scheme
@@ -33,7 +39,7 @@ struct ManagerView: View {
     private var dark: Bool { scheme == .dark }
     private var palette: Palette { model.prefs.theme.effective(dark) }
     private var accent: Color { palette.accent }
-    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.3.0" }
+    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4.0" }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -113,6 +119,11 @@ struct ManagerView: View {
                 }.buttonStyle(.plain).help("刷新会话").disabled(model.refreshing)
                 Menu {
                     Button("关于 NotchPilot") { model.section = .about }
+                    Button("检查更新…") {
+                        model.section = .about
+                        updates.check()
+                    }.disabled(!updates.canCheck)
+                    Link("版本记录", destination: UpdateController.history)
                     Button("诊断") { model.section = .diagnostics }
                     Divider()
                     Button("退出 NotchPilot") { NSApp.terminate(nil) }.keyboardShortcut("q")
@@ -358,16 +369,31 @@ struct ManagerView: View {
         catch { NSAlert(error: error).runModal() }
     }
 
+    private var updateStatus: String {
+        if let error = updates.startupError { return error }
+        if let version = updates.stagedVersion { return "退出时将安装 v" + version }
+        return updates.lastCheck.map { "上次检查 " + $0.formatted(date: .abbreviated, time: .shortened) } ?? ""
+    }
+
     @ViewBuilder private var about: some View {
         VStack(spacing: 8) {
-            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 96, height: 96)
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 72, height: 72)
             Text("NotchPilot").font(.system(size: 23, weight: .bold, design: .rounded))
             Text("v" + version).foregroundStyle(.secondary)
-        }.frame(maxWidth: .infinity).padding(.vertical, 22)
+        }.frame(maxWidth: .infinity).padding(.vertical, 8)
         GroupBoxView {
-            Row("desktopcomputer", "运行方式") { Text("本机运行").foregroundStyle(.secondary) }
+            Row("arrow.triangle.2.circlepath", updates.waitingForApproval ? "等待审批结束后重启" : "软件更新",
+                updateStatus) {
+                Button("检查更新") { updates.check() }.disabled(!updates.canCheck)
+            }
             Divider()
-            Row("internaldrive", "会话数据") { Text("只读本地日志").foregroundStyle(.secondary) }
+            Row("clock", "自动更新") {
+                Switch(label: "自动更新", value: Binding(
+                    get: { updates.automaticUpdates }, set: { updates.setAutomaticUpdates($0) }))
+                    .disabled(updates.startupError != nil)
+            }
+            Divider()
+            Row("tag", "版本记录") { Link("GitHub Releases ↗", destination: UpdateController.history) }
         }
         GroupBoxView {
             Row("book", "使用说明") { Button("打开") { if let url = Bundle.main.url(forResource: "README", withExtension: "md") { NSWorkspace.shared.open(url) } } }
@@ -375,7 +401,18 @@ struct ManagerView: View {
             Row("folder", "应用位置") { Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) } }
             Divider()
             Row("doc.text", "诊断报告") { Button("导出…", action: export) }
+            Divider()
+            Row("doc.plaintext", "开源许可") {
+                Menu("查看") {
+                    ForEach(["LICENSE.txt", "THIRD_PARTY_NOTICES.md", "Sparkle-LICENSE.txt"], id: \.self) { file in
+                        Button(file == "LICENSE.txt" ? "MIT 许可" : file == "THIRD_PARTY_NOTICES.md" ? "第三方声明" : "Sparkle 许可") {
+                            if let url = Bundle.main.url(forResource: file, withExtension: nil) { NSWorkspace.shared.open(url) }
+                        }
+                    }
+                }.fixedSize()
+            }
         }
+        Text("© 2026 NotchPilot contributors").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
     }
 }
 

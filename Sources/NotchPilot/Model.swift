@@ -9,6 +9,7 @@ enum Page: Equatable { case list, quota, details(String), approvals }
 enum Filter: String, CaseIterable { case all = "全部", live = "进行中", past = "已结束" }
 
 final class Model: ObservableObject {
+    @MainActor lazy var updates = UpdateController { [weak self] in self?.requests.isEmpty == false }
     @Published var section = SectionID.sessions {
         didSet { if section == .integrations && oldValue != section { discoverAccounts() } }
     }
