@@ -50,10 +50,13 @@ struct Palette: Codable, Equatable {
 }
 
 enum Preset: String, CaseIterable, Codable {
+    case notchPilot = "NotchPilot", smoke = "Smoke"
     case mono = "Monochrome", cat = "Catppuccin", forest = "Everforest", github = "GitHub"
     case gruv = "Gruvbox", nord = "Nord", solar = "Solarized"
     func palette(_ dark: Bool) -> Palette {
         switch self {
+        case .notchPilot: return dark ? Palette(0x101317, 0xf8faff, 0xbdd9ff) : Palette(0xdde1e7, 0x1a2029, 0x335880)
+        case .smoke: return dark ? Palette(0x353d47, 0xf8faff, 0xdaeaff) : Palette(0xc5cdd6, 0x19232f, 0x304e70)
         case .mono: return dark ? Palette(0x151515, 0xf6f6f6, 0xffffff) : Palette(0xfafafa, 0x171717, 0x101010)
         case .cat: return dark ? Palette(0x1e1e2e, 0xcdd6f4, 0xcba6f7) : Palette(0xeff1f5, 0x4c4f69, 0x8839ef)
         case .forest: return dark ? Palette(0x2d353b, 0xd3c6aa, 0xa7c080) : Palette(0xfdf6e3, 0x5c6a72, 0x8da101)
@@ -67,7 +70,7 @@ enum Preset: String, CaseIterable, Codable {
 
 struct Theme: Codable, Equatable {
     var mode = Mode.system
-    var preset = Preset.mono
+    var preset = Preset.notchPilot
     var type = Typography.system
     var contrast = false
     var light: Palette?
@@ -81,6 +84,14 @@ struct Theme: Codable, Equatable {
         return value
     }
     var secondaryOpacity: Double { contrast ? 0.93 : 0.64 }
+    func frost(_ dark: Bool) -> Frost? {
+        guard !contrast else { return nil }
+        switch preset {
+        case .notchPilot: return Frost(dark: dark, opacity: dark ? 0.065 : 0.56)
+        case .smoke: return Frost(dark: dark, opacity: dark ? 0.135 : 0.39)
+        default: return nil
+        }
+    }
     var signal: Color {
         let c = effective(true).accent
         let rgb = NSColor(c).usingColorSpace(.sRGB)
@@ -90,10 +101,33 @@ struct Theme: Codable, Equatable {
     }
 }
 
+struct Frost {
+    let dark: Bool
+    let opacity: Double
+
+    func card(radius: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let fill = LinearGradient(colors: [.white.opacity(opacity + 0.054), .white.opacity(opacity)],
+                                  startPoint: .topLeading, endPoint: .bottomTrailing)
+        let rim = LinearGradient(colors: [.white.opacity(dark ? 0.23 : 0.88), .white.opacity(dark ? 0.06 : 0.24)],
+                                 startPoint: .topLeading, endPoint: .bottomTrailing)
+        return shape.fill(fill)
+            .overlay(shape.strokeBorder(rim, lineWidth: 0.85))
+            .shadow(color: .black.opacity(dark ? 0.10 : 0.045), radius: 8, y: 4)
+    }
+}
+
 private struct PaletteKey: EnvironmentKey {
-    static let defaultValue = Preset.mono.palette(true)
+    static let defaultValue = Theme().effective(true)
+}
+private struct FrostKey: EnvironmentKey {
+    static let defaultValue: Frost? = nil
 }
 extension EnvironmentValues {
+    var frost: Frost? {
+        get { self[FrostKey.self] }
+        set { self[FrostKey.self] = newValue }
+    }
     var palette: Palette {
         get { self[PaletteKey.self] }
         set { self[PaletteKey.self] = newValue }
@@ -209,7 +243,13 @@ struct ThemeSettings: View {
                     ForEach(Typography.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }.labelsHidden().frame(width: 130)
             }.frame(height: 44)
-        }.padding(.horizontal, 16).background(palette.fg.opacity(0.045), in: RoundedRectangle(cornerRadius: 15))
+        }.padding(.horizontal, 16).background {
+            if let frost = theme.frost(dark) {
+                frost.card(radius: 15)
+            } else {
+                RoundedRectangle(cornerRadius: 15).fill(palette.fg.opacity(0.045))
+            }
+        }
         HStack { Spacer(); Button("恢复默认外观") { theme = Theme() } }
     }
 }

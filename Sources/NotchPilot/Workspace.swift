@@ -25,31 +25,43 @@ struct BrandMark: View {
 
 struct Overview: View {
     @ObservedObject var model: Model
+    @Environment(\.palette) private var palette
+    @Environment(\.frost) private var frost
     @State private var inspected: Int?
+    // The original presets keep a dark overview even in light mode.
+    private var ink: Color { frost == nil ? .white : palette.fg }
+    private var accent: Color { frost == nil ? model.prefs.theme.signal : palette.accent }
+
     private func number(_ value: Int, _ label: String, _ tint: Color) -> some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 6) {
                 Circle().fill(tint).frame(width: 7, height: 7)
-                Text(label).font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.83))
+                Text(label).font(.system(size: 12, weight: .medium)).foregroundStyle(ink.opacity(0.83))
             }
             Text(model.ready ? String(value) : "–").font(.system(size: 34, weight: .medium, design: .rounded))
-                .monospacedDigit().foregroundStyle(.white)
+                .monospacedDigit().foregroundStyle(ink)
         }.frame(minWidth: 63, alignment: .leading)
     }
     var body: some View {
         HStack(spacing: 24) {
-            number(model.sessions.filter { $0.phase == .running }.count, "进行中", model.prefs.theme.signal)
-            number(model.attention, "待处理", model.attention > 0 ? amber : .white.opacity(0.48))
-            number(model.sessions.filter { $0.phase == .done }.count, "已完成", .white.opacity(0.6))
-            Rectangle().fill(.white.opacity(0.15)).frame(width: 1, height: 61)
+            number(model.sessions.filter { $0.phase == .running }.count, "进行中", accent)
+            number(model.attention, "待处理", model.attention > 0 ? amber : ink.opacity(0.48))
+            number(model.sessions.filter { $0.phase == .done }.count, "已完成", ink.opacity(0.6))
+            Rectangle().fill(ink.opacity(0.15)).frame(width: 1, height: 61)
             TimelineView(.periodic(from: .now, by: 60)) { context in
                 activity(at: context.date)
             }
         }
         .padding(.horizontal, 27).frame(height: 119)
-        .background(LinearGradient(colors: [model.prefs.theme.effective(true).bg, model.prefs.theme.effective(true).bg.opacity(0.91)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+        .background {
+            if let frost {
+                frost.card(radius: 19)
+            } else {
+                let bg = model.prefs.theme.effective(true).bg
+                RoundedRectangle(cornerRadius: 19, style: .continuous)
+                    .fill(LinearGradient(colors: [bg, bg.opacity(0.91)], startPoint: .topLeading, endPoint: .bottomTrailing))
+            }
+        }
     }
 
     private func activity(at date: Date) -> some View {
@@ -65,13 +77,13 @@ struct Overview: View {
             HStack {
                 Text(title).fontWeight(.medium)
                 Spacer()
-                Text("近 24 小时").foregroundStyle(.white.opacity(0.68))
+                Text("近 24 小时").foregroundStyle(ink.opacity(0.68))
             }.font(.system(size: 12))
             GeometryReader { geo in
                 HStack(alignment: .bottom, spacing: 0) {
                     ForEach(0..<48, id: \.self) { i in
                         let value = values[i]
-                        let color = inspected == i ? model.prefs.theme.signal : inspected != nil ? model.prefs.theme.signal.opacity(value == 0 ? 0.09 : 0.45) : value == 0 ? Color.white.opacity(0.19) : model.prefs.theme.signal
+                        let color = inspected == i ? accent : inspected != nil ? accent.opacity(value == 0 ? 0.09 : 0.45) : value == 0 ? ink.opacity(0.19) : accent
                         let height = max(3, geo.size.height * Double(value) / Double(peak))
                         RoundedRectangle(cornerRadius: 2)
                             .fill(color).frame(width: max(2, geo.size.width / 48 - 2.5), height: height)
@@ -82,7 +94,7 @@ struct Overview: View {
                     else { inspected = nil }
                 }
             }.frame(height: 44)
-        }.foregroundStyle(.white)
+        }.foregroundStyle(ink)
     }
 }
 

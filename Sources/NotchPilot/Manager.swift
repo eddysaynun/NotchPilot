@@ -81,6 +81,7 @@ struct ManagerView: View {
             HelpView { model.section = $0 }
         }
         .environment(\.palette, palette)
+        .environment(\.frost, model.prefs.theme.frost(dark))
         .fontDesign(model.prefs.theme.type.design)
         .ignoresSafeArea().tint(accent)
         .toggleStyle(.switch).controlSize(.small)
@@ -102,7 +103,8 @@ struct ManagerView: View {
 
     private var navigation: some View {
         HStack(spacing: 8) {
-            BrandMark(tint: accent).frame(width: 24, height: 24)
+            BrandMark(tint: model.prefs.theme.frost(dark) == nil ? accent : palette.fg)
+                .frame(width: 24, height: 24)
             Text(productName).font(.system(size: 17, weight: .bold, design: .rounded))
             Spacer()
             ForEach([SectionID.sessions, .usage, .integrations, .general], id: \.self) { section in
@@ -425,6 +427,7 @@ struct GroupBoxView<Content: View>: View {
     let title: String
     let content: Content
     @Environment(\.palette) private var palette
+    @Environment(\.frost) private var frost
     init(_ title: String = "", @ViewBuilder content: () -> Content) {
         self.title = title
         self.content = content()
@@ -433,8 +436,14 @@ struct GroupBoxView<Content: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             if !title.isEmpty { Text(title).font(.system(size: 13, weight: .semibold)).padding(.leading, 3) }
             VStack(spacing: 0) { content }.padding(.horizontal, 15)
-                .background(palette.fg.opacity(0.04), in: RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.065)))
+                .background {
+                    if let frost {
+                        frost.card(radius: 14)
+                    } else {
+                        RoundedRectangle(cornerRadius: 14).fill(palette.fg.opacity(0.04))
+                            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.065)))
+                    }
+                }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
