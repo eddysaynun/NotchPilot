@@ -1,8 +1,9 @@
+import CryptoKit
 import Foundation
 
 public typealias JSON = [String: Any]
 
-public enum Phase: String {
+public enum Phase: String, CaseIterable {
     case running = "进行中", waiting = "待回复", done = "已完成", failed = "出错", stopped = "已中断", idle = "无更新"
     public var live: Bool { self == .running || self == .waiting }
 }
@@ -11,7 +12,7 @@ public struct Limit: Equatable {
     public let used: Double
     public let minutes: Int
     public let resets: Date?
-    public var isNearLimit: Bool { used >= 95 }
+    public var isNearLimit: Bool { QuotaDisplay().warns(self, at: Date()) }
     public var shortWindow: String {
         if minutes.isMultiple(of: 1440) { return "\(minutes / 1440)d" }
         if minutes.isMultiple(of: 60) { return "\(minutes / 60)h" }
@@ -34,7 +35,7 @@ public struct Limit: Equatable {
     }
 
     public var label: String {
-        if minutes == 10080 { return "本周" }
+        if minutes == 10080 { return "7 天" }
         if minutes % 60 == 0 { return "\(minutes / 60) 小时" }
         return "\(minutes) 分钟"
     }
@@ -42,9 +43,23 @@ public struct Limit: Equatable {
 
 public struct AccountQuotas {
     public let accounts: [Session]
-    public let primary: Session?
-    public var additional: [Session] { accounts.filter { $0.agent.id != primary?.agent.id } }
-    public var additionalWarning: Bool { additional.contains { $0.limits.contains(where: \.isNearLimit) } }
+    private let pinned: Session?
+    public var primary: Session? { primary(at: Date()) }
+    public var additional: [Session] {
+        let id = primary?.agent.id
+        return accounts.filter { $0.agent.id != id }
+    }
+    public var additionalWarning: Bool { additionalWarning(using: QuotaDisplay(), at: Date()) }
+
+    public func primary(at now: Date) -> Session? {
+        // A pin identifies a specific account, even while it awaits a new report.
+        pinned ?? accounts.first { $0.limits.contains { !$0.expired(at: now) } } ?? accounts.first
+    }
+
+    public func additionalWarning(using display: QuotaDisplay, at now: Date) -> Bool {
+        let id = primary(at: now)?.agent.id
+        return accounts.contains { $0.agent.id != id && $0.limits.contains { display.warns($0, at: now) } }
+    }
 
     public init(monitored: [Agent], sessions: [Session], preferredID: String? = nil) {
         var latest = [Agent: Session]()
@@ -54,13 +69,16 @@ public struct AccountQuotas {
         }
         // Keep positions stable as different sessions report fresh limits.
         accounts = monitored.compactMap { latest[$0] }
-        primary = accounts.first { $0.agent.id == preferredID } ?? accounts.first
+        pinned = accounts.first { $0.agent.id == preferredID }
     }
 }
 
 public struct Session: Identifiable, Equatable {
     public let agent: Agent
     public let thread: String
+    private static let hex = Array("0123456789ABCDEF".utf8)
+    let token: String
+    public var privateLabel: String { String(token.prefix(6)) }
     public var id: String { agent.id + "/" + thread }
     public var title = ""
     public var cwd = ""
@@ -76,6 +94,11 @@ public struct Session: Identifiable, Equatable {
     public private(set) var activitySlots = Set<Int>()
     public var started: Date?
     public var phase = Phase.idle
+    // A whole turn may start and finish between polls, leaving the same
+    // visible phase. Subsequent quota and metadata records aren't transitions.
+    private(set) var phaseRevision = 0
+    private(set) var phaseDate: Date?
+    private var questionCallID: String?
     public var limits: [Limit] = []
     public var limitDate = Date.distantPast
     public var context: Double?
@@ -96,17 +119,49 @@ public struct Session: Identifiable, Equatable {
         self.agent = agent
         desktop = agent.client == .codex
         self.thread = thread
+        let digest = SHA256.hash(data: Data((agent.id + "/" + thread).utf8))
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(SHA256.Digest.byteCount * 2)
+        for byte in digest {
+            bytes.append(Self.hex[Int(byte >> 4)])
+            bytes.append(Self.hex[Int(byte & 15)])
+        }
+        token = String(decoding: bytes, as: UTF8.self)
+    }
+
+    // Rotated or copied logs can describe the same thread. Its newest record
+    // owns the visible state, but a previous file may hold the last quota report.
+    mutating func mergeHistory(from other: Session) {
+        activitySlots.formUnion(other.activitySlots)
+        trimActivity()
+        if other.limitDate > limitDate {
+            limits = other.limits
+            limitDate = other.limitDate
+        }
+    }
+
+    private mutating func trimActivity() {
+        if activitySlots.count > 48, let latest = activitySlots.max() {
+            activitySlots = activitySlots.filter { $0 > latest - 48 }
+        }
     }
 
     public mutating func ingest(_ record: JSON, at time: Date) {
+        guard time > .distantPast, time < .distantFuture else { return }
+        let prior = phase
+        defer {
+            if prior != phase {
+                phaseRevision += 1
+                phaseDate = time
+                if phase != .waiting { questionCallID = nil }
+            }
+        }
         let type = record["type"] as? String ?? ""
         let native = agent.client == .codex || agent.client == .claude
         guard native ? !type.isEmpty : readTranscript(record, at: time) else { return }
         updated = time
-        let slot = Int(time.timeIntervalSince1970 / 1800)
-        if activitySlots.insert(slot).inserted && activitySlots.count > 48 {
-            activitySlots = activitySlots.filter { $0 > slot - 48 }
-        }
+        let slot = Self.activitySlot(at: time)
+        if activitySlots.insert(slot).inserted { trimActivity() }
         guard native else { return }
         if agent.client == .claude { readClaude(record, type); return }
         guard let p = record["payload"] as? JSON else { return }
@@ -141,6 +196,7 @@ public struct Session: Identifiable, Equatable {
                 switch kind {
                 case "UserMessage": setPrompt(content(item))
                 case "AgentMessage": setReply(content(item))
+                case _ where phase != .running: break
                 case "CommandExecution": activity = "执行命令"
                 case "FileChange": activity = "编辑文件"
                 case "WebSearch": activity = "搜索网页"
@@ -152,23 +208,29 @@ public struct Session: Identifiable, Equatable {
         case "response_item":
             if event == "message", p["role"] as? String == "assistant" {
                 setReply(content(p))
-                if p["phase"] as? String == "final_answer" { activity = "生成回复" }
+                if phase == .running, p["phase"] as? String == "final_answer" { activity = "生成回复" }
             }
             if event == "function_call" || event == "custom_tool_call" {
                 let tool = p["name"] as? String ?? ""
                 if ["request_user_input", "request_user_input_async"].contains(tool) {
-                    phase = .waiting
-                    activity = "等待回答"
+                    waitForAnswer(p["call_id"] as? String)
                 } else if phase == .running {
                     activity = ["exec", "exec_command"].contains(tool) ? "执行命令" : String(tool.prefix(60))
                 }
             }
-            if event == "function_call_output", phase == .waiting, activity == "等待回答" {
+            if phase == .waiting, event == "function_call_output" || event == "custom_tool_call_output",
+               questionCallID == nil || questionCallID == p["call_id"] as? String {
                 activity = ""
                 phase = .running
             }
         default: break
         }
+    }
+
+    private mutating func waitForAnswer(_ id: String?) {
+        phase = .waiting
+        activity = "等待回答"
+        questionCallID = id
     }
 
     private func content(_ p: JSON) -> String {
@@ -194,12 +256,14 @@ public struct Session: Identifiable, Equatable {
            let tokens = last["total_tokens"] as? Double, let window = info["model_context_window"] as? Double, window > 0 {
             context = min(1, max(0, tokens / window))
         }
-        guard let limits = p["rate_limits"] as? JSON,
+        guard time >= limitDate, let limits = p["rate_limits"] as? JSON,
               (limits["limit_id"] as? String ?? "codex") == "codex" else { return }
+        var seen = Set<Int>()
         let values: [Limit] = ["primary", "secondary"].compactMap {
-            guard let item = limits[$0] as? JSON, let used = item["used_percent"] as? Double,
-                  let minutes = item["window_minutes"] as? Int, minutes > 0 else { return nil }
-            return Limit(used: min(100, max(0, used)), minutes: minutes,
+            guard let item = limits[$0] as? JSON, let used = item["used_percent"] as? Double, (0...100).contains(used),
+                  let minutes = item["window_minutes"] as? Int, minutes > 0,
+                  seen.insert(minutes).inserted else { return nil }
+            return Limit(used: used, minutes: minutes,
                          resets: (item["resets_at"] as? Double).map(Date.init(timeIntervalSince1970:)))
         }
         if !values.isEmpty { self.limits = values; limitDate = time }
@@ -212,21 +276,27 @@ public struct Session: Identifiable, Equatable {
         if type == "user" {
             if row["isMeta"] as? Bool == true { return }
             let blocks = message["content"] as? [JSON] ?? []
-            if blocks.contains(where: { $0["type"] as? String == "tool_result" }) {
+            let results = blocks.filter { $0["type"] as? String == "tool_result" }
+            if !results.isEmpty {
+                if let questionCallID, !results.contains(where: { $0["tool_use_id"] as? String == questionCallID }) { return }
                 phase = .running
                 activity = ""
             } else { setPrompt(message["content"] as? String ?? content(message)) }
         } else if type == "assistant" {
             model = message["model"] as? String ?? model
-            setReply(content(message))
+            let text = content(message)
+            setReply(text)
             let tools = (message["content"] as? [JSON] ?? []).filter { $0["type"] as? String == "tool_use" }
             if row["isApiErrorMessage"] as? Bool == true { phase = .failed }
-            else if let tool = tools.last?["name"] as? String {
+            else if let ask = tools.first(where: { $0["name"] as? String == "AskUserQuestion" }) {
+                waitForAnswer(ask["id"] as? String)
+            } else if let tool = tools.last?["name"] as? String {
+                guard phase != .waiting else { return }
                 activity = tool
-                phase = tool == "AskUserQuestion" ? .waiting : .running
-            } else if message["stop_reason"] as? String == "end_turn" || !content(message).isEmpty {
+                phase = .running
+            } else if message["stop_reason"] as? String == "end_turn" || !text.isEmpty {
                 phase = .done
             }
-        } else if row["subtype"] as? String == "turn_duration" { phase = .done }
+        } else if row["subtype"] as? String == "turn_duration", phase == .running { phase = .done }
     }
 }

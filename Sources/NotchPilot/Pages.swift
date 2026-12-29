@@ -26,22 +26,14 @@ struct QuotaView: View {
                     ForEach(model.usage) { session in
                         HStack {
                             Text(session.agent.name).fontWeight(.semibold).lineLimit(1)
+                            QuotaPin(model: model, agent: session.agent)
                             Spacer()
-                            Text(age(session.limitDate) + "更新").foregroundStyle(soft).font(.caption)
+                            TimelineView(.periodic(from: .now, by: 30)) { context in
+                                Text(age(session.limitDate, now: context.date) + "更新").foregroundStyle(soft).font(.caption)
+                            }
                         }.frame(height: 30)
                         ForEach(session.limits, id: \.minutes) { limit in
-                            VStack(spacing: 9) {
-                                HStack {
-                                    Text(limit.label)
-                                    Text(model.prefs.percent(limit)).fontWeight(.semibold).foregroundStyle(limit.isNearLimit ? amber : model.prefs.theme.signal)
-                                    Spacer()
-                                    if let date = limit.resets {
-                                        Text(date < Date() ? "已到重置时间，等待同步" : date.formatted(.dateTime.month().day().hour().minute()) + " 重置")
-                                            .font(.caption).foregroundStyle(soft)
-                                    }
-                                }
-                                Meter(limit: limit, agent: session.agent, remaining: model.prefs.remaining)
-                            }.frame(height: 65)
+                            QuotaRow(limit: limit, prefs: model.prefs, compact: true).frame(height: 65)
                         }
                     }
                 }.padding(.horizontal, 8)
@@ -53,11 +45,10 @@ struct QuotaView: View {
 struct Detail: View {
     @ObservedObject var model: Model
     let id: String
-    @State private var copied = false
     var body: some View {
         if let s = model.sessions.first(where: { $0.id == id }) {
             VStack(alignment: .leading, spacing: 0) {
-                PageBar(model: model, title: model.hiddenText ? s.agent.name : s.displayTitle)
+                PageBar(model: model, title: model.hiddenText ? "会话 " + s.privateLabel : s.displayTitle)
                 HStack(spacing: 10) {
                     Text(s.agent.name).lineLimit(1).foregroundStyle(model.prefs.theme.signal)
                     Text(s.model).foregroundStyle(soft).lineLimit(1)
@@ -78,17 +69,27 @@ struct Detail: View {
                     }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled).padding(12)
                 }.background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 12)).padding(.top, 7)
                 HStack(spacing: 10) {
-                    TinyButton(icon: "folder", name: "在访达中打开") {
-                        NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: s.cwd)
-                    }.disabled(s.cwd.isEmpty)
-                    TinyButton(icon: copied ? "checkmark" : "doc.on.doc", name: "复制会话 ID") {
-                        model.copy(s.thread)
-                        copied = true
+                    let starred = model.prefs.stars.contains(s)
+                    TinyButton(icon: starred ? "star.fill" : "star", name: starred ? "取消关注" : "关注会话",
+                               tint: starred ? amber : soft) { model.prefs.stars.toggle(s) }
+                    if !model.hiddenText {
+                        TinyButton(icon: "folder", name: "在访达中打开") {
+                            model.revealProject(s)
+                        }.disabled(s.cwd.isEmpty)
+                        Menu {
+                            SessionCopyActions(model: model, session: s)
+                        } label: {
+                            Image(systemName: "doc.on.doc").foregroundStyle(soft)
+                                .frame(width: 26, height: 25).contentShape(Rectangle())
+                        }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+                            .help("复制").accessibilityLabel("复制")
                     }
                     Spacer()
-                    Text(age(s.updated)).font(.caption).foregroundStyle(soft)
+                    TimelineView(.periodic(from: .now, by: 30)) { clock in
+                        Text(age(s.updated, now: clock.date)).font(.caption).foregroundStyle(soft)
+                    }
                     Button { model.jump(s) } label: {
-                        Label(s.agent.client == .cursor ? "打开 Cursor" : s.desktop ? "打开会话" : "切换到终端", systemImage: "arrow.up.right")
+                        Label(s.openLabel, systemImage: "arrow.up.right")
                             .font(.system(size: 12, weight: .semibold)).padding(.horizontal, 12).frame(height: 29)
                             .background(model.prefs.theme.signal, in: Capsule()).foregroundStyle(.black)
                     }
@@ -127,9 +128,10 @@ struct ApprovalView: View {
                         Text(key).fontWeight(.semibold)
                         ForEach(question.options.indices, id: \.self) { i in
                             let option = question.options[i]
-                            let selected = answers[key]?.contains(option.label) == true && custom[key, default: ""].isEmpty
+                            let selected = answers[key]?.contains(option.label) == true
+                            let shape = question.multiSelect == true ? "square" : "circle"
                             Button {
-                                custom[key] = ""
+                                custom[key] = nil
                                 var values = answers[key] ?? []
                                 if selected { values.removeAll { $0 == option.label } }
                                 else if question.multiSelect == true { values.append(option.label) }
@@ -137,15 +139,19 @@ struct ApprovalView: View {
                                 answers[key] = values
                             } label: {
                                 HStack {
-                                    Image(systemName: selected ? "checkmark.circle.fill" : "circle").foregroundStyle(selected ? model.prefs.theme.signal : soft)
+                                    Image(systemName: selected ? "checkmark.\(shape).fill" : shape)
+                                        .foregroundStyle(selected ? model.prefs.theme.signal : soft).accessibilityHidden(true)
                                     VStack(alignment: .leading) {
                                         Text(option.label)
                                         if let desc = option.description { Text(desc).font(.caption).foregroundStyle(soft) }
                                     }
                                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                            }
+                            }.accessibilityAddTraits(selected ? .isSelected : [])
                         }
-                        TextField("自定义回答", text: Binding(get: { custom[key] ?? "" }, set: { custom[key] = $0 }))
+                        TextField("自定义回答", text: Binding(get: { custom[key] ?? "" }, set: { text in
+                            if !text.isEmpty { answers[key] = nil }
+                            custom[key] = text
+                        }))
                     }
                 }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
             }.background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 11))
@@ -162,7 +168,7 @@ struct ApprovalView: View {
                     Text(request.questions.isEmpty ? (confirm ? "确认允许一次" : "允许一次") : "提交回答")
                         .fontWeight(.semibold).foregroundStyle(.black).padding(.horizontal, 13).frame(height: 30)
                         .background(confirm ? amber : model.prefs.theme.signal, in: Capsule())
-                }.disabled(request.questions.contains { (output[$0.question] ?? "").isEmpty })
+                }.disabled(!request.hasAllAnswers(output))
             }.frame(height: 56).padding(.horizontal, 6)
         }
     }

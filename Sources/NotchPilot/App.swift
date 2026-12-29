@@ -4,6 +4,24 @@ import SwiftUI
 import Carbon.HIToolbox
 import ServiceManagement
 
+// The accessory app has no Edit menu. Route its shortcuts only to the
+// focused text view, including the non-activating approval panel.
+func handleEditingShortcut(_ event: NSEvent) -> Bool {
+    guard event.type == .keyDown, event.modifierFlags.contains(.command),
+          let editor = event.window?.firstResponder as? NSTextView, !editor.hasMarkedText() else { return false }
+    let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+    switch (event.charactersIgnoringModifiers?.lowercased(), flags) {
+    case ("a", .command): editor.selectAll(nil)
+    case ("c", .command): editor.copy(nil)
+    case ("x", .command) where editor.isEditable: editor.cut(nil)
+    case ("v", .command) where editor.isEditable: editor.paste(nil)
+    case ("z", .command) where editor.isEditable: editor.undoManager?.undo()
+    case ("z", [.command, .shift]) where editor.isEditable: editor.undoManager?.redo()
+    default: return false
+    }
+    return true
+}
+
 final class Panel: NSPanel {
     override var canBecomeKey: Bool { true }
     var crownClick: ((NSPoint) -> Bool)?
@@ -25,13 +43,14 @@ final class Controller: NSObject, NSApplicationDelegate {
     private let monitor = Monitor()
     private let queue = DispatchQueue(label: "pilot.monitor", qos: .utility)
     private var polling = false
-    private var previousScan: Date?
+    private var previousFullScan: Date?
+    private var resumedAt: Date?
     private var manager: NSWindow?
     private var refreshQueued = false
     private var panel: Panel!
     private var item: NSStatusItem!
     private var hotKey: EventHotKeyRef?
-    private var timer: Timer?
+    private var hoverTimer: Timer?
     private var panelHover = PanelHover()
     private var showingMenu = false
     private var pending: [UUID: (Data?) -> Void] = [:]
@@ -63,6 +82,10 @@ final class Controller: NSObject, NSApplicationDelegate {
         model.resize = { [weak self] in self?.layout() }
         model.menu = { [weak self] in self?.openManager(.display) }
         model.manage = { [weak self] in self?.openManager(.sessions) }
+        model.openApprovals = { [weak self] in
+            guard let self, !self.model.requests.isEmpty else { return }
+            self.expand(page: .approvals)
+        }
         model.apply = { [weak self] old in self?.apply(old) }
         model.refresh = { [weak self] in
             self?.model.readServices()
@@ -74,8 +97,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         model.respond = { [weak self] id, data in self?.answer(id, data) }
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
-            button.image = NSImage(systemSymbolName: "location.north.circle", accessibilityDescription: "NotchPilot")
-            button.toolTip = "NotchPilot · 打开工作台"
+            updateStatusIcon()
             button.target = self
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
             button.action = #selector(statusClicked)
@@ -88,6 +110,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(wake),
                                                          name: NSWorkspace.didWakeNotification, object: nil)
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if handleEditingShortcut(event) { return nil }
             if event.keyCode == 53, self?.model.expanded == true { self?.collapse(); return nil }
             return event
         }
@@ -108,10 +131,21 @@ final class Controller: NSObject, NSApplicationDelegate {
         Timer.scheduledTimer(withTimeInterval: 1.6, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.poll() }
         }.tolerance = 0.3
-        timer = Timer.scheduledTimer(withTimeInterval: 0.09, repeats: true) { [weak self] _ in
+    }
+
+    private func updateHoverTimer() {
+        // An open panel still needs auto-collapse, and a notice needs its countdown.
+        guard model.prefs.hover || model.expanded || model.toast != nil else {
+            hoverTimer?.invalidate()
+            hoverTimer = nil
+            panelHover = PanelHover()
+            return
+        }
+        guard hoverTimer == nil else { return }
+        hoverTimer = Timer.scheduledTimer(withTimeInterval: 0.09, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.hover() }
         }
-        timer?.tolerance = 0.025
+        hoverTimer?.tolerance = 0.025
     }
 
     private func setupKey() {
@@ -152,6 +186,7 @@ final class Controller: NSObject, NSApplicationDelegate {
     }
 
     private func poll(force: Bool = false) {
+        if let end = model.prefs.pauseUntil, end <= Date() { model.prefs.pauseUntil = nil }
         model.refreshHermes(force: false)
         if model.quotaReports.values.contains(where: { $0.limitDate.timeIntervalSinceNow < -86400 }) {
             model.quotaReports = model.quotaReports.filter { $0.value.limitDate.timeIntervalSinceNow >= -86400 }
@@ -163,14 +198,15 @@ final class Controller: NSObject, NSApplicationDelegate {
         }
         polling = true
         let agents = model.prefs.monitored
-        let began = Date()
         queue.async { [monitor] in
             let sessions = monitor.poll(force: force, agents: agents)
-            DispatchQueue.main.async { self.publish(sessions, began: began) }
+            let health = monitor.health
+            let fullScan = monitor.lastFullScan
+            DispatchQueue.main.async { self.publish(sessions, health: health, fullScan: fullScan) }
         }
     }
 
-    private func publish(_ sessions: [Session], began: Date) {
+    private func publish(_ sessions: [Session], health: [String: LogHealth], fullScan: Date) {
         polling = false
         if refreshQueued {
             refreshQueued = false
@@ -178,23 +214,37 @@ final class Controller: NSObject, NSApplicationDelegate {
             return
         }
         if model.refreshing { model.refreshing = false }
-        let since = previousScan
-        previousScan = began
+        if model.logHealth != health { model.logHealth = health }
+        // Resumed older files may only reappear on a full scan. A newer
+        // incremental poll must not suppress a completion in one of them.
+        let since = previousFullScan
+        previousFullScan = fullScan
         guard model.sessions != sessions || !model.ready else { return }
         let previous = model.sessions
         model.sessions = sessions
-        defer { model.ready = true; layout() }
-        guard model.ready, model.prefs.notify else { return }
-        let changed = sessions.filter { current in
-            guard model.prefs.shouldNotify(current.phase), current.updated.timeIntervalSinceNow > -45 else { return false }
-            if let prior = previous.first(where: { $0.id == current.id }) { return prior.phase != current.phase }
-            // Short tasks can start and finish between two polls.
-            return since.map { current.updated >= $0 } ?? false
+        defer {
+            if !model.ready { model.ready = true }
+            layout()
         }
-        guard !changed.isEmpty else { return }
-        model.prefs.play()
-        guard !model.expanded else { return }
-        notices.append(changed, seconds: model.prefs.seconds, now: uptime)
+        guard model.ready, model.prefs.notify else { return }
+        let prefs = model.prefs
+        let changed = Notices.changes(from: previous, to: sessions, since: since, now: Date(),
+                                      pausedUntil: prefs.pauseUntil ?? resumedAt, allows: prefs.shouldNotify)
+        if !changed.isEmpty {
+            prefs.play()
+            if !model.expanded { notices.append(changed, seconds: prefs.seconds, now: uptime) }
+        }
+        reconcileNotices()
+    }
+
+    private func reconcileNotices() {
+        guard let current = notices.current else { return }
+        let prefs = model.prefs
+        let sample = current.thread == "preview" && current.agent == .codex
+        notices.reconcile(with: sample ? model.sessions + [current] : model.sessions,
+                          seconds: prefs.seconds, now: uptime) { session in
+            (sample && session.id == current.id) || prefs.shouldNotify(session)
+        }
         syncNotice()
     }
 
@@ -211,6 +261,7 @@ final class Controller: NSObject, NSApplicationDelegate {
     }
 
     private func clearNotices() {
+        guard notices.current != nil || model.toast != nil else { return }
         notices = Notices()
         model.toast = nil
         model.queuedNotices = 0
@@ -247,7 +298,8 @@ final class Controller: NSObject, NSApplicationDelegate {
             model.refreshHermes(force: false)
         }
         if p.monitored != old.monitored {
-            previousScan = nil
+            previousFullScan = nil
+            model.logHealth = [:]
             let retained = Set(p.monitored)
             model.quotaReports = model.quotaReports.filter { retained.contains($0.value.agent) }
             model.sessions.removeAll { !retained.contains($0.agent) }
@@ -257,9 +309,15 @@ final class Controller: NSObject, NSApplicationDelegate {
             clearNotices()
             poll(force: true)
         }
-        if !p.notify { clearNotices() }
+        if old.pauseUntil != p.pauseUntil || old.notify != p.notify {
+            if let end = old.pauseUntil, p.pauseUntil == nil { resumedAt = min(Date(), end) }
+            if p.notify && !old.notify { resumedAt = Date() }
+            updateStatusIcon()
+        }
+        if !p.notify || p.pauseUntil != nil { clearNotices() }
+        else { reconcileNotices() }
         if p.seconds != old.seconds { notices.restart(seconds: p.seconds, now: uptime) }
-        if p.privacy && model.page == .approvals { model.show(.list) }
+        if p.privacy && !old.privacy && model.page == .approvals { model.show(.list) }
         if old.primary != p.primary { screenChanged() }
         else { layout() }
     }
@@ -279,6 +337,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         panel.orderFrontRegardless()
     }
     private func layout(animate: Bool = true) {
+        updateHoverTimer()
         guard let screen else { return }
         let size = model.size
         let frame = NSRect(x: round(screen.frame.midX - size.width/2), y: screen.frame.maxY - size.height,
@@ -369,6 +428,13 @@ final class Controller: NSObject, NSApplicationDelegate {
         manager?.makeKeyAndOrderFront(nil)
     }
 
+    private func updateStatusIcon() {
+        let pause = model.prefs.notify ? model.prefs.pauseLabel : nil
+        let symbol = pause == nil ? "location.north.circle" : "bell.slash.circle"
+        item.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "NotchPilot")
+        item.button?.toolTip = "NotchPilot · " + (pause.map { "任务通知暂停至 " + $0 } ?? "打开工作台")
+    }
+
     @objc private func statusClicked() {
         guard NSApp.currentEvent?.type == .rightMouseUp || NSApp.currentEvent?.modifierFlags.contains(.control) == true else {
             openManager()
@@ -377,21 +443,45 @@ final class Controller: NSObject, NSApplicationDelegate {
         showingMenu = true
         defer { showingMenu = false }
         let menu = NSMenu()
-        for (label, key) in [("管理 NotchPilot…", "manage"), (model.expanded ? "收起面板" : "展开面板", "toggle"),
-                             ("刷新会话", "refresh"), ("检查更新…", "updates"), ("退出 NotchPilot", "quit")] {
-            if key == "quit" { menu.addItem(.separator()) }
-            let option = menu.addItem(withTitle: label, action: #selector(selectOption(_:)), keyEquivalent: "")
+        @discardableResult
+        func add(_ title: String, _ key: String, to target: NSMenu = menu) -> NSMenuItem {
+            let option = target.addItem(withTitle: title, action: #selector(selectOption(_:)), keyEquivalent: "")
             option.target = self
             option.representedObject = key
+            return option
         }
+        add("管理 NotchPilot…", "manage")
+        add(model.expanded ? "收起面板" : "展开面板", "toggle")
+        add("刷新会话", "refresh")
+        menu.addItem(.separator())
+        add("隐藏会话内容", "privacy").state = model.hiddenText ? .on : .off
+        if model.prefs.notify {
+            if let end = model.prefs.pauseLabel {
+                add("恢复任务通知（已暂停至 " + end + "）", "resume")
+            } else {
+                let submenu = NSMenu()
+                for option in NoticePause.allCases { add(option.rawValue, option.rawValue, to: submenu) }
+                menu.addItem(withTitle: "暂停任务通知", action: nil, keyEquivalent: "").submenu = submenu
+            }
+        }
+        menu.addItem(.separator())
+        add("检查更新…", "updates")
+        add("退出 NotchPilot", "quit")
         menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
     }
 
     @objc private func selectOption(_ sender: NSMenuItem) {
-        switch sender.representedObject as? String {
+        guard let key = sender.representedObject as? String else { return }
+        if let pause = NoticePause(rawValue: key) {
+            model.prefs.pauseUntil = pause.end(from: Date())
+            return
+        }
+        switch key {
         case "quit": NSApp.terminate(nil)
         case "toggle": toggle()
-        case "refresh": poll(force: true)
+        case "refresh": model.refresh()
+        case "privacy": model.prefs.privacy.toggle()
+        case "resume": model.prefs.pauseUntil = nil
         case "updates":
             openManager(.about)
             model.updates.check()

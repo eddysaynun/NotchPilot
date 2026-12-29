@@ -6,7 +6,7 @@ import PilotCore
 let productName = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "NotchPilot"
 
 enum Page: Equatable { case list, quota, details(String), approvals }
-enum Filter: String, CaseIterable { case all = "全部", live = "进行中", past = "已结束" }
+enum Filter: String, CaseIterable { case all = "全部", live = "进行中", past = "已结束", starred = "已关注" }
 
 final class Model: ObservableObject {
     @MainActor lazy var updates = UpdateController { [weak self] in self?.requests.isEmpty == false }
@@ -15,6 +15,7 @@ final class Model: ObservableObject {
     }
     @Published var candidates: [Agent] = []
     @Published var sessions: [Session] = []
+    @Published var logHealth = [String: LogHealth]()
     @Published var quotaReports = [String: Session]()
     @Published var claudeQuotas = Set<String>()
     @Published var querying = Set<String>()
@@ -28,7 +29,7 @@ final class Model: ObservableObject {
     @Published var bar: CGFloat = 33
     @Published var toast: Session?
     @Published var requests: [Approval] = []
-    private let preview: Bool
+    let preview: Bool
     init(prefs: Preferences = .load(), preview: Bool = false) {
         self.prefs = prefs
         self.preview = preview
@@ -37,9 +38,10 @@ final class Model: ObservableObject {
         guard !preview && section == .integrations else { return }
         candidates = Agent.discover(excluding: prefs.agents)
     }
+    func logsAvailable(_ agent: Agent) -> Bool { preview || Agent.readable(agent.logs()) }
     @Published var prefs: Preferences {
         didSet {
-            guard oldValue != prefs else { return }
+            guard oldValue != prefs, !preview else { return }
             if let data = try? JSONEncoder().encode(prefs) { UserDefaults.standard.set(data, forKey: "preferences.v2") }
             apply(oldValue)
         }
@@ -56,6 +58,7 @@ final class Model: ObservableObject {
     var dismissToast: () -> Void = {}
     @Published var queuedNotices = 0
     var manage: () -> Void = {}
+    var openApprovals: () -> Void = {}
     @Published var ready = false
 
     var resize: () -> Void = {}
@@ -64,21 +67,15 @@ final class Model: ObservableObject {
     var respond: (UUID, Data?) -> Void = { _,_ in }
     var active: [Session] { sessions.filter { $0.phase.live } }
     var attention: Int { requests.count + sessions.filter { $0.phase == .waiting }.count }
-    var visible: [Session] {
-        let list: [Session]
+    private var filtered: [Session] {
         switch filter {
-        case .all: list = sessions
-        case .live: list = active
-        case .past: list = sessions.filter { !$0.phase.live }
-        }
-        // Stable order while a tool is writing prevents targets moving under the pointer.
-        return list.sorted { a, b in
-            func rank(_ s: Session) -> Int { s.phase == .waiting ? 0 : s.phase.live ? 1 : 2 }
-            if rank(a) != rank(b) { return rank(a) < rank(b) }
-            if a.phase.live { return (a.started ?? .distantPast) > (b.started ?? .distantPast) }
-            return a.updated > b.updated
+        case .all: return sessions
+        case .live: return active
+        case .past: return sessions.filter { !$0.phase.live }
+        case .starred: return sessions.filter(prefs.stars.contains)
         }
     }
+    var visible: [Session] { filtered.sorted(by: prefs.stars.precedes) }
     var quotas: AccountQuotas {
         AccountQuotas(monitored: prefs.monitored, sessions: sessions + quotaReports.values, preferredID: prefs.quotaAccountID)
     }
@@ -95,27 +92,35 @@ final class Model: ObservableObject {
         }
         let content: CGFloat
         switch page {
-        case .list: content = PanelMetrics.filters + max(80, CGFloat(min(prefs.rows, visible.count)) * PanelMetrics.row) + PanelMetrics.bottom
+        case .list: content = PanelMetrics.filters + max(80, CGFloat(min(prefs.rows, filtered.count)) * PanelMetrics.row) + PanelMetrics.bottom
         case .details: content = 322
         case .approvals: content = 365
         case .quota: content = min(460, max(175, CGFloat(usage.map { $0.limits.count }.reduce(0,+)) * 65 + CGFloat(usage.count * 30))) + 60
         }
         return CGSize(width: max(580, gap + 388), height: bar + content)
     }
-    func copy(_ value: String) {
+    func copy(_ field: SessionField, from session: Session) {
+        guard let value = field.value(in: session, privacy: hiddenText) else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(value, forType: .string)
     }
 
+    func revealProject(_ session: Session) {
+        guard !hiddenText, !session.cwd.isEmpty else { return }
+        NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: session.cwd)
+    }
+
     func jump(_ session: Session) {
         if toast?.id == session.id { dismissToast() } else { close() }
-        if session.thread == "preview" { return }
+        if preview || session.thread == "preview" { return }
         if session.agent.client == .cursor {
             if let editor = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == "Cursor" }) {
                 editor.activate()
                 return
             }
-            NSWorkspace.shared.activateFileViewerSelecting([session.agent.logs().appendingPathComponent(session.thread)])
+            if !hiddenText {
+                NSWorkspace.shared.activateFileViewerSelecting([session.agent.logs().appendingPathComponent(session.thread)])
+            }
             return
         }
         if !session.desktop {
@@ -126,7 +131,7 @@ final class Model: ObservableObject {
                     return
                 }
             }
-            if !session.cwd.isEmpty { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: session.cwd) }
+            revealProject(session)
             return
         }
         let link = "codex://threads/" + session.thread
@@ -143,7 +148,7 @@ final class Model: ObservableObject {
             NSWorkspace.shared.openApplication(at: app, configuration: .init()) { _, _ in }
         } else if session.agent.isPrimary, let url = URL(string: link) {
             NSWorkspace.shared.open(url)
-        } else {
+        } else if !hiddenText {
             NSWorkspace.shared.activateFileViewerSelecting([session.agent.root()])
         }
     }

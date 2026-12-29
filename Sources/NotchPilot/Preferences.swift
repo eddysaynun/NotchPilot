@@ -12,6 +12,17 @@ struct Preferences: Codable, Equatable {
     var primary = false
     var privacy = false
     var notify = true
+    var pauseUntil: Date?
+    private var starsOnly: Bool?
+    var notifyStarredOnly: Bool {
+        get { starsOnly == true }
+        set { starsOnly = newValue }
+    }
+    var pauseLabel: String? {
+        guard let pauseUntil else { return nil }
+        let style: DateFormatter.Style = Calendar.current.isDateInToday(pauseUntil) ? .none : .short
+        return DateFormatter.localizedString(from: pauseUntil, dateStyle: style, timeStyle: .short)
+    }
     var done = true
     var waiting = true
     var failed = true
@@ -46,7 +57,17 @@ struct Preferences: Codable, Equatable {
     var quotaAccountID: String?
     var hermesQuotas: Set<String>?
     var remaining = false
+    private var quotaDisplay: QuotaDisplay?
+    var quotas: QuotaDisplay {
+        get { quotaDisplay ?? QuotaDisplay() }
+        set { quotaDisplay = newValue }
+    }
     var hotkey = Hotkey.control
+    private var favorites: StarredSessions?
+    var stars: StarredSessions {
+        get { favorites ?? StarredSessions() }
+        set { favorites = newValue }
+    }
     var disabled = Set<String>()
     private var sources: [Agent]?
     var agents: [Agent] {
@@ -58,7 +79,10 @@ struct Preferences: Codable, Equatable {
     mutating func replace(_ old: Agent?, with agent: Agent?) {
         var list = agents
         if let old, let index = list.firstIndex(of: old) {
-            if agent?.id != old.id { hermesQuotas?.remove(old.id) }
+            if agent?.id != old.id {
+                hermesQuotas?.remove(old.id)
+                favorites?.removeAccount(old.id)
+            }
             if quotaAccountID == old.id { quotaAccountID = agent?.id }
             let paused = disabled.remove(old.id) != nil
             list.remove(at: index)
@@ -103,8 +127,10 @@ struct Preferences: Codable, Equatable {
         tone.volume = Float(volume)
         tone.play()
     }
-    func shouldNotify(_ phase: Phase) -> Bool {
-        notify && ((phase == .done && done) || (phase == .waiting && waiting) || (phase == .failed && failed) || (phase == .stopped && stopped))
+    func shouldNotify(_ session: Session) -> Bool {
+        guard notify, !notifyStarredOnly || stars.contains(session) else { return false }
+        let phase = session.phase
+        return (phase == .done && done) || (phase == .waiting && waiting) || (phase == .failed && failed) || (phase == .stopped && stopped)
     }
     func percent(_ limit: Limit) -> String {
         "\(Int((remaining ? 100 - limit.used : limit.used).rounded()))%"
@@ -117,6 +143,7 @@ extension Model {
         HookConfig(agent: agent, executable: Bundle.main.executableURL!.path)
     }
     func readServices() {
+        guard !preview else { return }
         discoverAccounts()
         integrated = Set(prefs.agents.filter { config($0).enabled })
         claudeQuotas = Set(prefs.agents.filter { config($0).quotaEnabled }.map(\.id))

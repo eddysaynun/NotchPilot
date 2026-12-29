@@ -44,13 +44,19 @@ public struct Approval: Identifiable {
         self.details = details
     }
 
+    public func hasAllAnswers(_ answers: [String: String]) -> Bool {
+        questions.allSatisfy { question in
+            answers[question.question]?.contains(where: { !$0.isWhitespace }) == true
+        }
+    }
+
     public func response(allow: Bool, answers: [String: String] = [:]) -> Data? {
         guard Date() < deadline else { return nil }
         let output: JSON
         if questions.isEmpty {
             output = ["hookEventName": "PermissionRequest", "decision": ["behavior": allow ? "allow" : "deny"]]
         } else {
-            guard allow, questions.allSatisfy({ !(answers[$0.question] ?? "").isEmpty }) else { return nil }
+            guard allow, hasAllAnswers(answers) else { return nil }
             var result = input
             result["answers"] = answers
             output = ["hookEventName": "PreToolUse", "permissionDecision": "allow", "updatedInput": result]

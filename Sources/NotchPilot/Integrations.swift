@@ -12,7 +12,12 @@ struct IntegrationsView: View {
         HStack {
             Text("接入管理").font(.system(size: 21, weight: .semibold))
             Spacer()
-            if !model.prefs.agents.isEmpty { quotaMenu }
+            if !model.prefs.agents.isEmpty {
+                let reports = model.usage
+                TimelineView(.explicit(quotaRefreshDates(for: reports.flatMap(\.limits)))) { clock in
+                    quotaMenu(reports, at: clock.date)
+                }
+            }
             Menu {
                 ForEach(Client.allCases, id: \.self) { client in
                     Button(client.rawValue + "…") { choose(client) }
@@ -76,9 +81,8 @@ struct IntegrationsView: View {
         }
     }
 
-    private var quotaMenu: some View {
+    private func quotaMenu(_ reports: [Session], at now: Date) -> some View {
         let preferred = model.prefs.agents.first { $0.id == model.prefs.quotaAccountID }
-        let reports = model.usage
         return HStack(spacing: 7) {
             Text("顶栏额度")
             Menu {
@@ -92,14 +96,15 @@ struct IntegrationsView: View {
                     let paused = model.prefs.disabled.contains(agent.id)
                     let enabled = model.quotaEnabled(agent)
                     let available = enabled || agent.client == .claude || agent.client == .hermes
-                    let limit = reports.first { $0.agent == agent }?.limits.first
+                    let limits = reports.first { $0.agent == agent }?.limits ?? []
+                    let limit = model.prefs.quotas.selected(from: limits, at: now)
                     let status: String = {
                         if paused { return "已暂停" }
                         if !available { return "仅会话" }
                         if !enabled { return "启用同步…" }
                         if model.querying.contains(agent.id) { return "查询中" }
                         if let error = model.quotaErrors[agent.id] { return error }
-                        if let limit { return (model.prefs.remaining ? "剩余 " : "已用 ") + model.prefs.percent(limit) }
+                        if let limit, !limit.expired(at: now) { return limit.shortWindow + " " + (model.prefs.remaining ? "剩余 " : "已用 ") + model.prefs.percent(limit) }
                         return "待同步"
                     }()
                     let title = agent.name + "   ·   " + status
@@ -120,7 +125,7 @@ struct IntegrationsView: View {
     private func accountRow(_ agent: Agent) -> some View {
         let enabled = !model.prefs.disabled.contains(agent.id)
         let connected = model.integrated.contains(agent)
-        let available = Agent.readable(agent.logs())
+        let available = model.logsAvailable(agent)
         let count = model.sessions.filter { $0.agent == agent }.count
         let path = (agent.logs().path as NSString).abbreviatingWithTildeInPath
         return HStack(spacing: 12) {

@@ -117,6 +117,12 @@ func verifyFiles() throws {
     let request = Approval(agent: .claude, bytes: bytes)!
     let answer = request.response(allow: true, answers: ["Which?":"Swift"])
     check(request.response(allow: true) == nil && answer != nil && String(decoding: answer!, as: UTF8.self).contains("answers"), "require explicit answers")
+    check(request.response(allow: true, answers: ["Which?": " \n\t　"]) == nil, "blank custom text cannot answer an approval")
+    let multiple = try json(["hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion",
+                              "tool_input": ["questions": [["question": "A", "options": []], ["question": "B", "options": []]]]])
+    let form = Approval(agent: .claude, bytes: multiple)!
+    check(!form.hasAllAnswers(["A": "Yes"]) && !form.hasAllAnswers(["A": "Yes", "B": " "])
+          && form.hasAllAnswers(["A": "Yes", "B": "继续"]), "each question needs a non-blank answer")
 }
 
 func verifyQuotaCountdown() {
@@ -224,10 +230,15 @@ check(hermesStatus.limits.map(\.used) == [0, 75.5] && hermesStatus.limits.allSat
 
 verifyPanelHover()
 verifyQuotaCountdown()
+try verifyQuotaDisplay()
 try verifyFiles()
+try verifyLogHealth()
+try verifySessionQuery()
 let customCodex = try verifyProfiles()
+try verifySessionActions(customCodex)
 verifyAccountQuotas(customCodex)
 verifyNotices()
+verifyNotificationChanges()
 if CommandLine.arguments.contains("--live") {
     let now = Date()
     let monitor = Monitor()

@@ -24,8 +24,18 @@ struct HelpView: View {
     private static let topics = [
         Topic("查看任务", "macbook", .display, [
             "将鼠标移到刘海中央或两侧展开面板。点击图钉可让面板保持展开，按 Esc 收起。",
-            "切换「进行中」或「已结束」筛选任务。点击任务返回原应用，点击右侧箭头查看会话详情。",
+            "切换「进行中」「已结束」或「已关注」筛选任务。点击任务返回原应用，点击右侧箭头查看详情。",
             "默认显示 3 行，滚动可查看更多。在「面板」里可以调整行数、收起尺寸和显示器。"
+        ]),
+        Topic("筛选工作台", "line.3.horizontal.decrease.circle", .sessions, [
+            "按 ⌘F 搜索标题、提示词、项目、账号、模型或会话 ID。多个关键词用空格分隔，按 ⌘R 刷新。",
+            "点顶部数字筛选状态，点活动图中的柱子筛选时段。再点一次取消该条件。组合筛选时，点会话数旁的 × 全部清除。",
+            "可以同时选择账号和状态。「活跃会话」包括进行中和待回复。待审批请求通过「待审批」单独打开。"
+        ]),
+        Topic("关注与详情", "star", .sessions, [
+            "点会话左侧的星标，或右键选择「关注会话」。列表先显示待回复，再显示已关注的会话。",
+            "点表头的星标只看已关注会话。关注会保存在本机，列表仍只显示近 24 小时有日志的会话。",
+            "点行末的信息按钮查看详情。在「复制」菜单中选择提示词、回复节选、项目路径或会话 ID。"
         ]),
         Topic("接入 Agent", "point.3.connected.trianglepath.dotted", .integrations, [
             "在「接入」的「本机发现」中找到客户端，点击「添加」。如果没有列出，点「添加 Agent」选择配置目录。",
@@ -33,9 +43,14 @@ struct HelpView: View {
             "开启「监控」，在客户端发起一次任务。若没有出现，检查目录里是否有最近 24 小时的会话日志。"
         ]),
         Topic("切换顶栏额度", "chart.bar", .integrations, [
-            "在「接入 → 顶栏额度」选择账号。「自动」优先显示首个有额度数据的账号。",
+            "在「接入 → 顶栏额度」选择账号。「自动」优先显示首个额度仍有效的账号。固定账号的额度到期后显示「待同步」。",
             "Codex 从日志读取额度。Claude Code 和 Hermes 需要启用额度同步。Claude Code 可保留原有状态栏，重开会话后生效。",
             "点击顶栏额度或 +N 查看全部账号。7d 表示 7 天周期，6d19h 表示距离重置还有 6 天 19 小时。"
+        ]),
+        Topic("周期与预警", "clock", .usage, [
+            "顶栏默认显示已用比例最高的有效周期。在「用量」可改为优先显示 5 小时或 7 天。重置后缺少新数据的周期显示「待同步」。",
+            "点击账号旁的图钉让顶栏优先显示该账号，再点一次恢复自动选择。",
+            "默认已用 95% 时变色。三角标记表示同一账号的其他周期达到预警值，橙色 +N 表示其他账号达到预警值。可调整或关闭预警。"
         ]),
         Topic("处理审批", "checkmark.circle", .integrations, [
             "在「接入」里开启 Codex 或 Claude Code 的「审批」。应用会先备份配置。请避免同时启用其他审批工具。",
@@ -43,12 +58,14 @@ struct HelpView: View {
             "不确定是否允许时，选择「交回原应用」。超时或 NotchPilot 未运行时，也会交回原应用处理。"
         ]),
         Topic("调整通知", "bell", .notifications, [
-            "打开「显示面板通知」，选择希望收到提醒的任务事件。可单独关闭结果摘要。",
+            "打开「显示面板通知」，选择提醒事件。可开启「仅提醒已关注会话」或关闭结果摘要。",
+            "在这里或右键菜单栏图标选择「暂停任务通知」。暂停期间仍会监控会话并处理审批。点击刘海的月亮图标可提前恢复，恢复后不会补发旧提醒。",
             "「停留时间」可选 3 到 60 秒或「手动关闭」。将鼠标停在通知上可暂停倒计时。",
             "点击「发送测试通知」预览效果。面板展开时可直接查看任务状态。"
         ]),
         Topic("隐藏会话内容", "eye.slash", .general, [
-            "共享屏幕前，在「通用」里开启「隐藏会话内容」。会话标题、项目名称和消息正文将隐藏。",
+            "共享屏幕前，右键菜单栏图标或在「通用」里开启「隐藏会话内容」。标题、项目和正文会隐藏，工作台清空搜索词，之后只匹配账号。",
+            "隐私模式用短标识区分会话，隐藏复制和打开项目目录的入口。点击会话仍会切换到原应用。",
             "手动打开审批时仍会显示待审参数。请在结束共享后再查看敏感请求。"
         ]),
         Topic("更新应用", "arrow.triangle.2.circlepath", .about, [
@@ -59,7 +76,7 @@ struct HelpView: View {
         Topic("排查问题", "waveform.path.ecg", .diagnostics, [
             "悬停没有反应时，检查「通用」里的「悬停展开」和「面板」里的显示器选择。也可从菜单栏右键展开面板。",
             "任务没有更新时，确认账号监控已开启，然后点击工作台右上角的刷新按钮。",
-            "在「诊断」里查看接入状态和本机服务。导出报告后，请先检查内容再分享。"
+            "「诊断」显示日志文件数量、读取问题、跳过的异常记录和合并的重复会话。导出报告后，请先检查内容再分享。"
         ])
     ]
 
@@ -93,21 +110,22 @@ struct HelpView: View {
             Divider()
             if let selected {
                 HStack(spacing: 0) {
-                    VStack(spacing: 3) {
-                        ForEach(matches) { topic in
-                            Button { selection = topic.id } label: {
-                                HStack(spacing: 9) {
-                                    Image(systemName: topic.symbol).frame(width: 18)
-                                    Text(topic.id)
-                                    Spacer()
-                                }.padding(.horizontal, 10).frame(height: 35)
-                                    .background(palette.accent.opacity(topic.id == selected.id ? 0.11 : 0),
-                                                in: RoundedRectangle(cornerRadius: 8))
-                                    .contentShape(Rectangle())
-                            }.buttonStyle(.plain)
-                        }
-                        Spacer()
-                    }.padding(12).frame(width: 174)
+                    ScrollView {
+                        VStack(spacing: 3) {
+                            ForEach(matches) { topic in
+                                Button { selection = topic.id } label: {
+                                    HStack(spacing: 9) {
+                                        Image(systemName: topic.symbol).frame(width: 18)
+                                        Text(topic.id)
+                                        Spacer()
+                                    }.padding(.horizontal, 10).frame(height: 35)
+                                        .background(palette.accent.opacity(topic.id == selected.id ? 0.11 : 0),
+                                                    in: RoundedRectangle(cornerRadius: 8))
+                                        .contentShape(Rectangle())
+                                }.buttonStyle(.plain)
+                            }
+                        }.padding(12)
+                    }.scrollBounceBehavior(.basedOnSize).frame(width: 174)
                     Divider()
                     VStack(alignment: .leading, spacing: 18) {
                         Text(selected.id).font(.system(size: 19, weight: .semibold))

@@ -144,8 +144,8 @@ struct PanelView: View {
     private var crown: some View {
         HStack(spacing: 0) {
             Group {
-                if let quotas = model.headerQuotas, let primary = quotas.primary {
-                    quotaButton(primary, more: quotas.additional.count, warning: quotas.additionalWarning)
+                if let quotas = model.headerQuotas, !quotas.accounts.isEmpty {
+                    quotaButton(quotas)
                 } else {
                     HStack(spacing: 5) {
                         BrandMark(tint: model.prefs.theme.signal).frame(width: 14, height: 14)
@@ -158,30 +158,41 @@ struct PanelView: View {
         }.padding(.horizontal, 26)
     }
 
-    @ViewBuilder private func quotaButton(_ session: Session, more: Int, warning: Bool) -> some View {
-        if let limit = session.limits.first {
-            Button { model.show(.quota) } label: {
-                TimelineView(.periodic(from: .now, by: 1)) { clock in
+    private func quotaButton(_ quotas: AccountQuotas) -> some View {
+        let prefs = model.prefs
+        let more = quotas.accounts.count - 1
+        return Button { model.show(.quota) } label: {
+            TimelineView(.periodic(from: .now, by: 1)) { clock in
+                let now = clock.date
+                if let session = quotas.primary(at: now), let limit = prefs.quotas.selected(from: session.limits, at: now) {
+                    let warning = prefs.quotas.warns(limit, at: now)
                     HStack(spacing: more > 0 ? 3 : 5) {
                         Text(session.agent.name).fontWeight(.semibold).minimumScaleFactor(0.9).truncationMode(.middle)
                         Text(limit.shortWindow).foregroundStyle(soft).fixedSize()
-                        Text(model.prefs.percent(limit)).fontWeight(.bold).fixedSize()
-                            .foregroundStyle(limit.isNearLimit ? amber : model.prefs.theme.signal)
-                        if let countdown = limit.resetCountdown(at: clock.date) {
+                        if !limit.expired(at: now) {
+                            Text(prefs.percent(limit)).fontWeight(.bold).fixedSize()
+                                .foregroundStyle(warning ? amber : prefs.theme.signal)
+                        }
+                        if let countdown = limit.resetCountdown(at: now) {
                             Text(countdown).foregroundStyle(soft).fixedSize()
                         }
+                        if !warning && session.limits.contains(where: { prefs.quotas.warns($0, at: now) }) {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(amber)
+                                .accessibilityLabel("其他周期已达到预警值")
+                        }
                         if more > 0 {
+                            let overflow = quotas.additionalWarning(using: prefs.quotas, at: now)
                             Text("+\(more)").font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(warning ? amber : .white)
+                                .foregroundStyle(overflow ? amber : .white)
                                 .padding(.horizontal, 4).padding(.vertical, 1)
                                 .background(.white.opacity(0.13), in: Capsule()).fixedSize()
-                                .accessibilityLabel("另有 \(more) 个额度账号")
+                                .accessibilityLabel("另有 \(more) 个额度账号" + (overflow ? "，有账号已达到预警值" : ""))
                         }
                     }.font(.system(size: 11)).monospacedDigit().lineLimit(1)
+                        .help(session.agent.name + " · " + prefs.quotaTitle + " · 查看所有账号")
                 }
-                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            }.frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
-            }.help(session.agent.name + " · " + model.prefs.quotaTitle + " · 查看所有账号")
         }
     }
 
@@ -214,13 +225,15 @@ struct PanelView: View {
                     }.font(.system(size: 11)).foregroundStyle(soft).padding(.trailing, 9)
                 }
             }.frame(height: PanelMetrics.filters)
-            if model.visible.isEmpty {
-                Text(!model.ready ? "正在读取本地会话…" : model.filter == .all ? "过去 24 小时没有会话" : "暂无匹配的会话")
+            let visible = model.visible
+            if visible.isEmpty {
+                Text(!model.ready ? "正在读取本地会话…" : model.filter == .all ? "过去 24 小时没有会话" :
+                     model.filter == .starred ? "右键会话即可关注" : "暂无匹配的会话")
                     .foregroundStyle(soft).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(model.visible) { session in SessionRow(model: model, session: session) }
+                        ForEach(visible) { session in SessionRow(model: model, session: session) }
                     }
                 }.scrollBounceBehavior(.basedOnSize)
             }
@@ -249,6 +262,10 @@ private struct PanelActions: View {
                 }.help("活跃会话")
             }
             Spacer(minLength: 4)
+            if model.prefs.notify, let end = model.prefs.pauseLabel {
+                TinyButton(icon: "moon.fill", name: "任务通知暂停至 " + end + "，点击恢复",
+                           tint: amber) { model.prefs.pauseUntil = nil }
+            }
             TinyButton(icon: model.prefs.sound ? "speaker.wave.2.fill" : "speaker.slash",
                        name: model.prefs.sound ? "关闭提示音" : "开启提示音") { model.prefs.sound.toggle() }
             TinyButton(icon: model.pinned ? "pin.fill" : "pin", name: model.pinned ? "取消固定" : "固定面板",
@@ -312,7 +329,7 @@ struct SessionRow: View {
     @ViewBuilder private var descriptionLines: some View {
         let s = session
         if model.hiddenText {
-            Text(s.phase.rawValue + " · " + String(s.thread.suffix(6))).foregroundStyle(statusColor)
+            Text(s.phase.rawValue + " · " + s.privateLabel).foregroundStyle(statusColor)
         } else {
             let prompt = s.promptPreview
             let result = s.reply.split(whereSeparator: \.isWhitespace).joined(separator: " ")
@@ -341,6 +358,10 @@ struct SessionRow: View {
                         .frame(width: 16, height: 17).help(s.phase.rawValue)
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
+                            if model.prefs.stars.contains(s) {
+                                Image(systemName: "star.fill").foregroundStyle(amber).font(.system(size: 10))
+                                    .accessibilityLabel("已关注")
+                            }
                             if !model.hiddenText && !s.cwd.isEmpty && s.displayTitle != s.project {
                                 Text(s.project).lineLimit(1).truncationMode(.middle).frame(maxWidth: 144, alignment: .leading).fixedSize(horizontal: true, vertical: false)
                                 Text("·").foregroundStyle(soft)
@@ -376,11 +397,7 @@ struct SessionRow: View {
         .padding(.leading, 10).padding(.trailing, 6).frame(height: PanelMetrics.row - 4)
         .background(.white.opacity(over ? 0.10 : 0), in: RoundedRectangle(cornerRadius: 11))
         .frame(height: PanelMetrics.row).onHover { over = $0 }
-        .contextMenu {
-            Button("会话详情") { model.show(.details(s.id)) }
-            Button("复制会话 ID") { model.copy(s.thread) }
-            Button("在访达中打开") { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: s.cwd) }.disabled(s.cwd.isEmpty)
-        }
+        .contextMenu { SessionMenu(model: model, session: s) { model.show(.details(s.id)) } }
     }
 }
 
@@ -403,7 +420,9 @@ private struct TaskNotice: View {
                         Image(systemName: session.phase.icon)
                         Text(session.phase.rawValue).fontWeight(.semibold).fixedSize()
                         Text(session.agent.name).foregroundStyle(soft)
-                        if !model.hiddenText && !session.cwd.isEmpty {
+                        if model.hiddenText {
+                            Text(session.privateLabel).foregroundStyle(soft)
+                        } else if !session.cwd.isEmpty {
                             Text("·").foregroundStyle(soft)
                             Text(session.project).foregroundStyle(soft)
                         }

@@ -35,18 +35,19 @@ struct ManagerView: View {
     @ObservedObject var model: Model
     @Environment(\.colorScheme) private var scheme
     @State private var showingHelp = false
+    @State private var sessionQuery = SessionQuery()
     @State private var hover: SectionID?
     @State private var samplePhase = Phase.done
     private var dark: Bool { scheme == .dark }
     private var palette: Palette { model.prefs.theme.effective(dark) }
     private var accent: Color { palette.accent }
-    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4.1" }
+    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.0" }
 
     var body: some View {
         VStack(spacing: 0) {
             navigation
             if model.section == .sessions {
-                SessionsView(model: model)
+                SessionsView(model: model, query: $sessionQuery)
             } else {
                 HStack(alignment: .top, spacing: 0) {
                     if model.section.settings { preferencesNav }
@@ -86,6 +87,14 @@ struct ManagerView: View {
         .ignoresSafeArea().tint(accent)
         .toggleStyle(.switch).controlSize(.small)
         .font(.system(size: 13, design: model.prefs.theme.type.design))
+        .onChange(of: model.hiddenText) { _, hidden in
+            if hidden { sessionQuery.text = "" }
+        }
+        .onChange(of: model.prefs.monitored) { _, accounts in
+            if let id = sessionQuery.accountID, !accounts.contains(where: { $0.id == id }) {
+                sessionQuery.accountID = nil
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.readServices() }
         .background {
             Button("") { NSApp.keyWindow?.performClose(nil) }.keyboardShortcut("w").hidden()
@@ -122,7 +131,7 @@ struct ManagerView: View {
             HStack(spacing: 4) {
                 Button(action: model.refresh) {
                     toolbarIcon("arrow.clockwise.circle")
-                }.buttonStyle(.plain).help("刷新会话").disabled(model.refreshing)
+                }.buttonStyle(.plain).keyboardShortcut("r").help("刷新会话 (⌘R)").disabled(model.refreshing)
                 Menu {
                     Button("使用说明") { showingHelp = true }
                     Button("关于 NotchPilot") { model.section = .about }
@@ -197,6 +206,23 @@ struct ManagerView: View {
     @ViewBuilder private var notifications: some View {
         GroupBoxView {
             Row("bell", "显示面板通知") { Switch(label: "显示面板通知", value: $model.prefs.notify) }
+            Divider()
+            Row("bell.slash", "暂停任务通知") {
+                if let end = model.prefs.pauseLabel {
+                    Text("至 " + end).foregroundStyle(.secondary)
+                    Button("立即恢复") { model.prefs.pauseUntil = nil }
+                } else {
+                    Menu("选择时长") {
+                        ForEach(NoticePause.allCases, id: \.self) { option in
+                            Button(option.rawValue) { model.prefs.pauseUntil = option.end(from: Date()) }
+                        }
+                    }.frame(width: 112).disabled(!model.prefs.notify)
+                }
+            }.help("暂停任务提醒和提示音，审批仍正常到达")
+            Divider()
+            Row("star", "仅提醒已关注会话") {
+                Switch(label: "仅提醒已关注会话", value: $model.prefs.notifyStarredOnly)
+            }.disabled(!model.prefs.notify)
             Divider()
             Row("timer", "停留时间") {
                 Picker("停留时间", selection: $model.prefs.seconds) {
@@ -285,6 +311,22 @@ struct ManagerView: View {
         GroupBoxView {
             Row("chart.bar", "在刘海面板显示额度") { Switch(label: "在刘海面板显示额度", value: $model.prefs.footer) }
             Divider()
+            Row("clock", "顶栏优先周期") {
+                Picker("顶栏优先周期", selection: $model.prefs.quotas.window) {
+                    ForEach(QuotaDisplay.Window.allCases, id: \.self) { window in
+                        Text(window.rawValue).tag(window)
+                    }
+                }.labelsHidden().pickerStyle(.segmented).frame(width: 212)
+            }.disabled(!model.prefs.footer)
+            Divider()
+            Row("exclamationmark.triangle", "已用额度预警") {
+                Picker("已用额度预警", selection: $model.prefs.quotas.warning) {
+                    ForEach(QuotaDisplay.Warning.allCases, id: \.self) { value in
+                        Text(value == .off ? "关闭" : "\(value.rawValue)%").tag(value)
+                    }
+                }.labelsHidden().frame(width: 106)
+            }
+            Divider()
             Row("percent", "显示方式") {
                 Picker("显示方式", selection: $model.prefs.remaining) {
                     Text("已用").tag(false)
@@ -298,24 +340,14 @@ struct ManagerView: View {
         ForEach(model.usage) { session in
             GroupBoxView {
                 HStack {
-                    Text(session.agent.name).fontWeight(.semibold)
+                    Text(session.agent.name).fontWeight(.semibold).lineLimit(1)
+                    if model.prefs.footer { QuotaPin(model: model, agent: session.agent) }
                     Spacer()
                     Text("更新于 " + session.limitDate.formatted(date: .omitted, time: .shortened)).foregroundStyle(.secondary).font(.caption)
                 }.frame(height: 56)
                 ForEach(session.limits, id: \.minutes) { limit in
                     Divider()
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text(limit.label + model.prefs.quotaTitle)
-                            Spacer()
-                            Text(model.prefs.percent(limit)).font(.system(size: 17, weight: .semibold, design: .rounded))
-                        }
-                        Meter(limit: limit, agent: session.agent, remaining: model.prefs.remaining)
-                        if let date = limit.resets {
-                            Text(date < Date() ? "已到重置时间，等待同步" : date.formatted(.dateTime.month().day().hour().minute()) + " 重置")
-                                .foregroundStyle(.secondary).font(.caption)
-                        }
-                    }.padding(.vertical, 13)
+                    QuotaRow(limit: limit, prefs: model.prefs).padding(.vertical, 13)
                 }
             }
         }
@@ -331,12 +363,27 @@ struct ManagerView: View {
         }
         if model.keyConflict { Text("快捷键无法注册，请换一个组合。").foregroundStyle(.orange) }
         GroupBoxView("当前窗口") {
+            Row("magnifyingglass", "搜索工作台会话") { Text("⌘ F").foregroundStyle(.secondary) }
+            Divider()
+            Row("arrow.clockwise", "刷新会话") { Text("⌘ R").foregroundStyle(.secondary) }
+            Divider()
             Row("chevron.up", "收起刘海面板") { Text("Esc").foregroundStyle(.secondary) }
             Divider()
             Row("xmark", "关闭管理窗口") { Text("⌘ W").foregroundStyle(.secondary) }
             Divider()
             Row("power", "退出 NotchPilot") { Text("⌘ Q").foregroundStyle(.secondary) }
         }
+    }
+
+    private func logSummary(_ agent: Agent) -> String {
+        if model.prefs.disabled.contains(agent.id) { return "已暂停" }
+        guard model.logsAvailable(agent) else { return "目录不可用" }
+        guard let health = model.logHealth[agent.id] else { return "正在读取" }
+        var fields = ["\(health.files) 个日志文件"]
+        if health.unreadable > 0 { fields.append("\(health.unreadable) 个无法读取") }
+        if health.skipped > 0 { fields.append("跳过 \(health.skipped) 条异常记录") }
+        if health.duplicates > 0 { fields.append("合并 \(health.duplicates) 个重复会话") }
+        return fields.joined(separator: " · ")
     }
 
     @ViewBuilder private var diagnostics: some View {
@@ -347,15 +394,15 @@ struct ManagerView: View {
             Divider()
             Row("keyboard", "全局快捷键") { Text(model.keyConflict ? "注册失败" : model.prefs.hotkey.rawValue) }
         }
-        GroupBoxView("日志目录") {
+        GroupBoxView("近 24 小时日志") {
             if model.prefs.agents.isEmpty { Text("暂无账号").foregroundStyle(.secondary).frame(height: 46) }
             ForEach(model.prefs.agents) { agent in
                 if agent.id != model.prefs.agents.first?.id { Divider() }
                 let url = agent.logs()
-                Row("folder", agent.name) {
-                    if FileManager.default.isReadableFile(atPath: url.path) {
+                Row("folder", agent.name, logSummary(agent)) {
+                    if model.logsAvailable(agent) {
                         Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-                    } else { Text("不可用").foregroundStyle(.secondary) }
+                    }
                 }
             }
         }
@@ -368,7 +415,7 @@ struct ManagerView: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let counts = model.prefs.agents.enumerated().map { index, agent in
             let rows = model.sessions.filter { $0.agent == agent }
-            return "\(agent.client.rawValue) #\(index + 1)  \(rows.count) 个会话，\(rows.filter { $0.phase.live }.count) 个活跃，审批接入 \(model.integrated.contains(agent))"
+            return "\(agent.client.rawValue) #\(index + 1)  \(rows.count) 个会话，\(rows.filter { $0.phase.live }.count) 个活跃，审批接入 \(model.integrated.contains(agent))，\(logSummary(agent))"
         }
         let report = ["NotchPilot \(version)", ProcessInfo.processInfo.operatingSystemVersionString,
                       "审批服务可用 \(model.bridgeReady)", "快捷键冲突 \(model.keyConflict)"] + counts
