@@ -90,6 +90,40 @@ func checkActivity() {
     check(chart.available(including: 120) == [101,120,122,147], "filtered time remains removable")
 }
 
+@MainActor
+func checkPanelPlacement() {
+    _ = NSApplication.shared
+    let model = Model(prefs: Preferences(), preview: true)
+    model.bar = 32
+    let panel = Panel(model: model)
+    defer { panel.close() }
+    let laptop = NSRect(x: 0, y: 0, width: 1512, height: 982)
+    let compact = NSRect(x: 624, y: 950, width: 265, height: 32)
+    panel.place(size: model.size, in: laptop, animate: false)
+    check(!panel.isMovable && panel.frame == compact, "anchor the notch to the full screen above the work area")
+
+    panel.setFrameOrigin(NSPoint(x: compact.minX, y: compact.minY - 69))
+    check(panel.frame != panel.targetFrame, "simulate a displaced panel with an unchanged target")
+    panel.place(size: model.size, in: laptop, animate: false)
+    check(panel.frame == compact && panel.targetFrame == compact, "restore the notch and hover target on wake")
+
+    panel.setFrameOrigin(NSPoint(x: compact.minX + 120, y: compact.minY - 69))
+    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    check(panel.frame == compact, "recover from a late system move without another display notification")
+
+    model.expanded = true
+    panel.place(size: model.size, in: laptop, animate: true)
+    let external = NSRect(x: -320, y: laptop.maxY, width: 1920, height: 1080)
+    model.gap = 0
+    model.bar = 22
+    panel.place(size: model.size, in: external, animate: false)
+    let restored = panel.frame
+    check(restored.midX == external.midX && restored.maxY == external.maxY && restored.size == model.size,
+          "move the open panel to a display above the laptop")
+    RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+    check(panel.frame == restored, "a previous resize cannot pull the panel back to a disconnected display")
+}
+
 try checkThemes()
 checkActivity()
 try MainActor.assumeIsolated {
@@ -124,3 +158,5 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--render" {
     let output = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
     try MainActor.assumeIsolated { try renderPreviews(in: output) }
 }
+
+MainActor.assumeIsolated { checkPanelPlacement() }

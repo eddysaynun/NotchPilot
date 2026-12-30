@@ -59,7 +59,7 @@ struct ManagerView: View {
     private var palette: Palette {
         model.prefs.theme.interface(scheme == .dark, increasedContrast: contrast == .increased)
     }
-    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.7.0" }
+    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.7.1" }
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {

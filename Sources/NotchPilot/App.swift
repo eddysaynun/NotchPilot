@@ -26,6 +26,57 @@ final class Panel: NSPanel {
     override var canBecomeKey: Bool { true }
     var crownClick: ((NSPoint) -> Bool)?
     private var consumed = false
+    private(set) var targetFrame = NSRect.zero
+    private var animating = false
+
+    convenience init(model: Model) {
+        self.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                  backing: .buffered, defer: false)
+        // Keep AppKit from relocating the notch into the visible work area on display changes.
+        isMovable = false
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        hidesOnDeactivate = false
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
+        isReleasedWhenClosed = false
+        animationBehavior = .none
+        let host = NSHostingView(rootView: PanelView(model: model))
+        host.sizingOptions = []
+        contentView = host
+        NotificationCenter.default.addObserver(self, selector: #selector(panelMoved),
+                                               name: NSWindow.didMoveNotification, object: self)
+    }
+
+    @objc private func panelMoved() {
+        // Window restoration can move the panel after all display notifications have arrived.
+        guard !animating, !targetFrame.isEmpty, frame.origin != targetFrame.origin else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.animating, self.frame.origin != self.targetFrame.origin else { return }
+            self.setFrameOrigin(self.targetFrame.origin)
+        }
+    }
+
+    func place(size: NSSize, in screen: NSRect, animate: Bool) {
+        let target = NSRect(x: round(screen.midX - size.width / 2), y: screen.maxY - size.height,
+                            width: size.width, height: size.height)
+        let changed = target != targetFrame
+        // A wake can leave the window displaced even when the target is unchanged.
+        if !changed && (frame == target || (animate && animating)) { return }
+        targetFrame = target
+        animating = animate && changed
+        // A direct setFrame does not cancel an in-flight animation on the previous screen.
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = animating ? 0.18 : 0
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            animator().setFrame(target, display: true)
+        } completionHandler: { [weak self] in
+            guard let self, self.targetFrame == target else { return }
+            self.animating = false
+        }
+    }
+
     override func sendEvent(_ event: NSEvent) {
         if event.type == .leftMouseDown {
             consumed = crownClick?(event.locationInWindow) == true
@@ -56,22 +107,9 @@ final class Controller: NSObject, NSApplicationDelegate {
     private var pending: [UUID: (Data?) -> Void] = [:]
     private var notices = Notices()
     private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
-    private var lastFrame = NSRect.zero
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        panel = Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                      backing: .buffered, defer: false)
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.hidesOnDeactivate = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
-        panel.isReleasedWhenClosed = false
-        panel.animationBehavior = .none
-        let host = NSHostingView(rootView: PanelView(model: model))
-        host.sizingOptions = []
-        panel.contentView = host
+        panel = Panel(model: model)
         panel.crownClick = { [weak self] point in
             guard let self, !self.model.expanded,
                   point.y >= self.panel.frame.height - self.model.bar - 2 else { return false }
@@ -109,6 +147,8 @@ final class Controller: NSObject, NSApplicationDelegate {
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(wake),
                                                          name: NSWorkspace.didWakeNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(screenChanged),
+                                                         name: NSWorkspace.screensDidWakeNotification, object: nil)
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if handleEditingShortcut(event) { return nil }
             if let self, let manager = self.manager, event.window === manager,
@@ -363,42 +403,40 @@ final class Controller: NSObject, NSApplicationDelegate {
     }
     @objc private func wake() { screenChanged(); poll(force: true) }
     @objc private func screenChanged() {
-        guard let screen else { return }
-        if let l = screen.auxiliaryTopLeftArea, let r = screen.auxiliaryTopRightArea {
-            model.gap = max(0, r.minX - l.maxX)
-        } else { model.gap = 0 }
-        model.bar = screen.safeAreaInsets.top > 0 ? screen.safeAreaInsets.top : NSStatusBar.system.thickness
+        // Re-read the display list and safe area after a burst of configuration changes.
+        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(alignPanel), object: nil)
+        perform(#selector(alignPanel), with: nil, afterDelay: 0.5)
+        alignPanel()
+    }
+    @objc private func alignPanel() {
         layout(animate: false)
         panel.orderFrontRegardless()
     }
     private func layout(animate: Bool = true) {
         updateHoverTimer()
         guard let screen else { return }
-        let size = model.size
-        let frame = NSRect(x: round(screen.frame.midX - size.width/2), y: screen.frame.maxY - size.height,
-                           width: size.width, height: size.height)
-        guard frame != lastFrame else { return }
-        lastFrame = frame
+        let gap: CGFloat
+        if let l = screen.auxiliaryTopLeftArea, let r = screen.auxiliaryTopRightArea {
+            gap = max(0, r.minX - l.maxX)
+        } else { gap = 0 }
+        let bar = screen.safeAreaInsets.top > 0 ? screen.safeAreaInsets.top : NSStatusBar.system.thickness
+        if model.gap != gap { model.gap = gap }
+        if model.bar != bar { model.bar = bar }
         panel.hasShadow = model.expanded || model.toast != nil
-        if animate && model.prefs.animate && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.18
-                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                panel.animator().setFrame(frame, display: true)
-            }
-        } else { panel.setFrame(frame, display: true) }
+        panel.place(size: model.size, in: screen.frame,
+                    animate: animate && model.prefs.animate && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     }
 
     private func hover() {
         guard !showingMenu else { return }
         let point = NSEvent.mouseLocation
-        var target = lastFrame
+        var target = panel.targetFrame
         if model.toast != nil {
-            let inside = lastFrame.insetBy(dx: -4, dy: -4).contains(point)
+            let inside = target.insetBy(dx: -4, dy: -4).contains(point)
             notices.tick(inside: inside, seconds: model.prefs.seconds, now: uptime)
             if model.toast != notices.current { syncNotice(); return }
             // Keep the notification body clickable, including its top edge.
-            target = CGRect(x: lastFrame.minX, y: lastFrame.maxY - model.bar, width: lastFrame.width, height: model.bar)
+            target = CGRect(x: target.minX, y: target.maxY - model.bar, width: target.width, height: model.bar)
         }
         let inside = PanelHover.contains(point, frame: target, gap: model.toast == nil ? model.gap : 0, expanded: model.expanded)
         switch panelHover.update(inside: inside, expanded: model.expanded,
