@@ -16,6 +16,16 @@ extension AlertEvent {
 private extension PilotTone {
     var title: String {
         switch self {
+        case .pixelDone: return "像素 · 完成"
+        case .glowDone: return "柔光 · 完成"
+        case .pixelWaiting: return "像素 · 等待回复"
+        case .glowWaiting: return "柔光 · 等待回复"
+        case .pixelFailed: return "像素 · 出错"
+        case .glowFailed: return "柔光 · 出错"
+        case .pixelStopped: return "像素 · 中断"
+        case .glowStopped: return "柔光 · 中断"
+        case .pixelApproval: return "像素 · 审批"
+        case .glowApproval: return "柔光 · 审批"
         case .wood: return "木音"
         case .drop: return "水滴"
         case .rise: return "轻跃"
@@ -40,9 +50,11 @@ struct SoundSettings: View {
                 Slider(value: $model.prefs.volume, in: 0...1).frame(width: 153).accessibilityLabel("音量")
                 Text("\(Int((100 * model.prefs.volume).rounded()))%").monospacedDigit().frame(width: 42, alignment: .trailing)
             }
-            Divider()
-            Row("waveform", "默认音效") {
-                SoundPicker(model: model, title: "默认音效", files: files, selection: $model.prefs.chime)
+            if AlertEvent.allCases.contains(where: { model.prefs.tones[$0] == EventSounds.inherited }) {
+                Divider()
+                Row("waveform", "默认音效") {
+                    SoundPicker(model: model, title: "默认音效", files: files, selection: $model.prefs.chime)
+                }
             }
         }
         VStack(alignment: .leading, spacing: 8) {
@@ -51,15 +63,17 @@ struct SoundSettings: View {
                 Spacer()
                 if let previousTones {
                     Button("撤销") {
+                        model.player.stopPreview()
                         model.prefs.tones = previousTones
                         self.previousTones = nil
                     }.help("撤销上一次批量更改")
                 }
                 Menu("批量设置") {
-                    Button("使用推荐搭配") { apply(.distinct) }
-                        .disabled(model.prefs.tones == .distinct)
-                    Button("全部跟随默认") { apply(EventSounds()) }
-                        .disabled(model.prefs.tones == EventSounds())
+                    preset("像素", .pixel)
+                    preset("柔光", .glow)
+                    preset("经典", .distinct)
+                    Divider()
+                    preset("全部跟随默认", EventSounds())
                 }.fixedSize()
             }.padding(.horizontal, 2)
             GroupBoxView {
@@ -86,10 +100,16 @@ struct SoundSettings: View {
             } message: { Text(error ?? "") }
     }
 
-    private func apply(_ tones: EventSounds) {
-        model.player.stopPreview()
-        previousTones = model.prefs.tones
-        model.prefs.tones = tones
+    private func preset(_ title: String, _ tones: EventSounds) -> some View {
+        Button {
+            guard model.prefs.tones != tones else { return }
+            model.player.stopPreview()
+            previousTones = model.prefs.tones
+            model.prefs.tones = tones
+        } label: {
+            if model.prefs.tones == tones { Label(title, systemImage: "checkmark") }
+            else { Text(title) }
+        }
     }
 
     private func refresh() {
@@ -181,11 +201,9 @@ struct SoundChooser: View {
                     section("系统音效", SoundChoice.system)
                 }.padding(12)
             }.scrollBounceBehavior(.basedOnSize)
-                .onAppear {
-                    if !files.isEmpty { proxy.scrollTo(selection, anchor: .center) }
-                }
+                .onAppear { proxy.scrollTo(selection, anchor: .center) }
         }
-            .frame(width: 388, height: min(480, 410 + (allowsDefault ? 44 : 0) + (files.isEmpty ? 0 : 78)))
+            .frame(width: 388, height: 480)
             .font(.system(.body, design: model.prefs.theme.type.design))
             .foregroundStyle(palette.fg).background(palette.bg)
             .onDisappear { model.player.stopPreview() }

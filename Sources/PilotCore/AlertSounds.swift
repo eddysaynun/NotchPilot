@@ -15,6 +15,11 @@ public enum AlertEvent: String, CaseIterable {
 }
 
 public enum PilotTone: String, CaseIterable {
+    case pixelDone = "PixelDone", glowDone = "GlowDone"
+    case pixelWaiting = "PixelWaiting", glowWaiting = "GlowWaiting"
+    case pixelFailed = "PixelFailed", glowFailed = "GlowFailed"
+    case pixelStopped = "PixelStopped", glowStopped = "GlowStopped"
+    case pixelApproval = "PixelApproval", glowApproval = "GlowApproval"
     case wood = "Wood", drop = "Drop", rise = "Rise", porcelain = "Porcelain", pulse = "Pulse", bell = "Bell"
 
     public var id: String { "pilot:" + rawValue }
@@ -33,15 +38,19 @@ public struct EventSounds: Codable, Equatable {
         set { overrides[event.rawValue] = newValue == Self.inherited ? nil : newValue }
     }
 
-    public static var distinct: Self {
-        var sounds = Self()
-        sounds[.done] = PilotTone.rise.id
-        sounds[.waiting] = PilotTone.porcelain.id
-        sounds[.failed] = PilotTone.pulse.id
-        sounds[.stopped] = PilotTone.wood.id
-        sounds[.approval] = PilotTone.bell.id
-        return sounds
+    private init(done: PilotTone, waiting: PilotTone, failed: PilotTone, stopped: PilotTone, approval: PilotTone) {
+        self[.done] = done.id
+        self[.waiting] = waiting.id
+        self[.failed] = failed.id
+        self[.stopped] = stopped.id
+        self[.approval] = approval.id
     }
+
+    public static let pixel = Self(done: .pixelDone, waiting: .pixelWaiting, failed: .pixelFailed,
+                                   stopped: .pixelStopped, approval: .pixelApproval)
+    public static let glow = Self(done: .glowDone, waiting: .glowWaiting, failed: .glowFailed,
+                                  stopped: .glowStopped, approval: .glowApproval)
+    public static let distinct = Self(done: .rise, waiting: .porcelain, failed: .pulse, stopped: .wood, approval: .bell)
 
     public func tone(for event: AlertEvent, default fallback: String) -> String? {
         switch self[event] {

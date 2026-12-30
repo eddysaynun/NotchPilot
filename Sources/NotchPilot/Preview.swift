@@ -135,14 +135,18 @@ typealias PreviewRenderer = @MainActor (NSViewController, CGSize, Bool?, Bool, U
         .background(light.bg), size: CGSize(width: 740, height: 495), dark: false)
     model.section = .sound
     model.prefs.sound = true
+    model.prefs.tones = .glow
+    try capture("sound-glow", ManagerView(model: model), size: CGSize(width: 840, height: 660), dark: false)
     model.prefs.tones = .distinct
     try capture("sound-distinct", ManagerView(model: model), size: CGSize(width: 840, height: 660), dark: false)
     try capture("sound-chooser", SoundChooser(model: model, files: [], allowsDefault: true,
-                                               selection: .constant(PilotTone.drop.id)).environment(\.palette, light), dark: false)
+                                               selection: .constant(PilotTone.pixelDone.id)).environment(\.palette, light), dark: false)
+    model.prefs.tones[.waiting] = EventSounds.inherited
     model.prefs.tones[.stopped] = EventSounds.silent
     model.prefs.chime = SoundLibrary.personalPrefix + "missing.wav"
     try capture("sound-small", ManagerView(model: model), size: CGSize(width: 740, height: 560), dark: true)
-    model.prefs.chime = "Pop"
+    model.prefs.tones = .pixel
+    model.prefs.chime = Preferences().chime
     model.prefs.sound = false
     model.section = .notifications
     model.prefs.quietHours.enabled = true

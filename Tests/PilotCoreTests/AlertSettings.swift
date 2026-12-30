@@ -5,10 +5,16 @@ func verifyAlertSettings() throws {
     var sounds = EventSounds()
     check(AlertEvent.allCases.allSatisfy { sounds.tone(for: $0, default: "Purr") == "Purr" },
           "all events inherit the user's existing sound")
-    check(Set(PilotTone.allCases.map(\.id)).count == 6, "built-in sound IDs are distinct")
+    check(Set(PilotTone.allCases.map(\.id)).count == 16, "built-in sound IDs are distinct")
+    for (pack, name) in [(EventSounds.pixel, "Pixel"), (.glow, "Glow")] {
+        let expected = ["Done", "Waiting", "Failed", "Stopped", "Approval"].map { "pilot:" + name + $0 }
+        let events: [AlertEvent] = [.done, .waiting, .failed, .stopped, .approval]
+        check(events.map { pack.tone(for: $0, default: "Pop") } == expected,
+              "\(name) routes each event to its own built-in clip")
+    }
     sounds = .distinct
     check(Set(AlertEvent.allCases.compactMap { sounds.tone(for: $0, default: "Pop") }).count == 5,
-          "the recommended palette distinguishes tasks and approvals")
+          "the classic palette distinguishes tasks and approvals")
     func task(_ phase: Phase) -> Session {
         var item = Session(agent: .codex, thread: phase.rawValue)
         item.phase = phase

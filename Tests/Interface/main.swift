@@ -73,8 +73,43 @@ func checkThemes() throws {
     reloaded.theme.select(.notchPilot)
     check(reloaded.theme == saved && reloaded.sound && reloaded.chime == prefs.chime && reloaded.tones == prefs.tones,
           "appearance round trip retains event sounds and custom colors")
+}
+
+func checkSounds() throws {
     let sounds = SoundLibrary.system + PilotTone.allCases.map(\.id)
-    check(sounds.count == 20 && Set(sounds).count == sounds.count, "unique sound picker options")
+    check(sounds.count == 30 && Set(sounds).count == sounds.count, "unique sound picker options")
+    for tone in PilotTone.allCases {
+        let seconds = SoundLibrary.load(tone.id)?.duration ?? 0
+        check(seconds > 0.1 && seconds < 1.5, "decode bundled \(tone.rawValue) clip")
+    }
+    let encoder = JSONEncoder()
+    let decoder = JSONDecoder()
+    var prefs = Preferences()
+    check(prefs.tones == .pixel && prefs.chime == PilotTone.pixelDone.id && !prefs.sound,
+          "new installs use Pixel for all events without enabling audio")
+    let fresh = try decoder.decode(Preferences.self, from: encoder.encode(prefs))
+    check(fresh.tones == .pixel, "Pixel survives a relaunch")
+
+    prefs.sound = true
+    prefs.chime = PilotTone.rise.id
+    prefs.volume = 0.23
+    var legacy = try JSONSerialization.jsonObject(with: encoder.encode(prefs)) as! [String: Any]
+    legacy.removeValue(forKey: "eventSounds")
+    let saved = try decoder.decode(Preferences.self, from: JSONSerialization.data(withJSONObject: legacy))
+    check(saved.sound && saved.volume == prefs.volume && saved.chime == prefs.chime &&
+          AlertEvent.allCases.allSatisfy { saved.tones.tone(for: $0, default: saved.chime) == prefs.chime },
+          "upgrades without event overrides keep using the user's chosen sound")
+    for tones in [EventSounds.glow, .distinct, EventSounds()] {
+        prefs.tones = tones
+        let reloaded = try decoder.decode(Preferences.self, from: encoder.encode(prefs))
+        check(reloaded == prefs, "saved event choices survive a relaunch")
+    }
+    prefs.tones = .glow
+    prefs.tones[.waiting] = PilotTone.pixelWaiting.id
+    prefs.tones[.approval] = EventSounds.silent
+    let mixed = try decoder.decode(Preferences.self, from: encoder.encode(prefs))
+    check(mixed.tones == prefs.tones && mixed.tones[.done] == PilotTone.glowDone.id &&
+          EventSounds.glow[.waiting] == PilotTone.glowWaiting.id, "mix and mute clips without altering presets")
 }
 
 func checkActivity() {
@@ -125,6 +160,7 @@ func checkPanelPlacement() {
 }
 
 try checkThemes()
+try checkSounds()
 checkActivity()
 try MainActor.assumeIsolated {
     let (model, request) = try previewFixture()

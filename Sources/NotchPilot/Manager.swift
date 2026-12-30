@@ -59,7 +59,7 @@ struct ManagerView: View {
     private var palette: Palette {
         model.prefs.theme.interface(scheme == .dark, increasedContrast: contrast == .increased)
     }
-    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.7.1" }
+    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.7.2" }
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
@@ -87,7 +87,6 @@ struct ManagerView: View {
                 .background(palette.bg.ignoresSafeArea())
                 .font(.system(.body, design: model.prefs.theme.type.design))
                 .fontDesign(model.prefs.theme.type.design)
-                .toggleStyle(.switch)
                 .navigationTitle(model.section.title)
                 .toolbar {
                     ToolbarItemGroup(placement: .primaryAction) {
@@ -546,6 +545,8 @@ struct Switch: View {
     let label: String
     @Binding var value: Bool
     var body: some View {
-        Toggle(label, isOn: $value).labelsHidden().accessibilityLabel(label).controlSize(.regular)
+        // Applying the switch style to the whole window disables menu picker items.
+        Toggle(label, isOn: $value)
+            .toggleStyle(.switch).labelsHidden().accessibilityLabel(label).controlSize(.regular)
     }
 }

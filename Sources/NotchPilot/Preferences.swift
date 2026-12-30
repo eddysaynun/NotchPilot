@@ -43,9 +43,10 @@ struct Preferences: Codable, Equatable {
         set { showResult = newValue }
     }
     var sound = false
-    var chime = "Pop"
+    var chime = PilotTone.pixelDone.id
     var volume = 0.5
-    private var eventSounds: EventSounds?
+    // A missing key in older preferences means all events followed the saved chime.
+    private var eventSounds: EventSounds? = .pixel
     var tones: EventSounds {
         get { eventSounds ?? EventSounds() }
         set { eventSounds = newValue }

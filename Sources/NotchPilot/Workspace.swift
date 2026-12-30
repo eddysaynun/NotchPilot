@@ -93,7 +93,7 @@ struct SessionsView: View {
                     let active = query.accountID != nil || query.status != .all
                     Label(compactFilters, systemImage: active ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                         .lineLimit(1).truncationMode(.middle).frame(minHeight: 28)
-                        .frame(maxWidth: active ? 142 : 64)
+                        .frame(maxWidth: active ? 142 : 64).contentShape(Rectangle())
                 }.help("按账号和状态筛选")
             } else {
                 Menu {
