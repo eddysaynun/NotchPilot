@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
 IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
---><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>NotchPilot</title><sparkle:bundleIdentifier>com.heyedwardchen.NotchPilot</sparkle:bundleIdentifier><item><title>NotchPilot 0.7.0</title><sparkle:version>7</sparkle:version><sparkle:shortVersionString>0.7.0</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description sparkle:format="plain-text">- 在 macOS 26 及更新版本中，NotchPilot 主题为工作台筛选栏、刘海筛选栏和会话详情工具栏加入原生 Liquid Glass。旧系统使用标准材质。开启降低透明度或高对比度时，这些控件会改用实色背景。
-- 用侧栏切换工作台、用量、接入和设置。按 ⌘F 搜索会话，按回车进入结果列表，用上下方向键选择，按空格键查看详情或按回车打开会话。
-- 可在 24 小时活动图上拖动选择时段，也可用菜单或左右方向键切换。窄窗口会把账号移到标题下方，留出更多空间显示会话名称。
-- 9 套主题分别保留自定义的浅色和深色配色。提升文字对比度时，保存的原始色值保持不变。
-- 声音页支持撤销上一次批量设置。菜单栏可直接打开最近通知，清空前会先确认。长审批参数可单独滚动，操作按钮始终可见。</description><enclosure url="https://github.com/eddysaynun/NotchPilot/releases/download/v0.7.0/NotchPilot-0.7.0-arm64.dmg" length="4539650" type="application/octet-stream" sparkle:installationType="application" sparkle:edSignature="1mNJWDmUckyMwegHK2qxE5PduePW+Gnr1kRC+1Ra1Pm1Bgmi1zwhop5SzpobdhkDDVqzfSnT6RGjTB6dUGNOBg=="></enclosure></item></channel></rss><!-- sparkle-signatures:
-edSignature: aWLzfLQ0lFS/1Yuq/UrVa7Bdr6euOKuZ80F8LOtcjimpJkZPU/IN/5Vt/gLitxNOyep4WIOhxEMORZ52iwLuBQ==
-length: 2004
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>NotchPilot</title><sparkle:bundleIdentifier>com.heyedwardchen.NotchPilot</sparkle:bundleIdentifier><item><title>NotchPilot 0.7.1</title><sparkle:version>8</sparkle:version><sparkle:shortVersionString>0.7.1</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description sparkle:format="plain-text">- 修复接拔外接显示器或从睡眠中唤醒后，刘海面板下移、遮挡窗口内容的问题。面板会自动贴回所选屏幕的顶部中央。
+- 在面板展开或收起时切换显示器，面板不会再被之前的动画拉回原位。</description><enclosure url="https://github.com/eddysaynun/NotchPilot/releases/download/v0.7.1/NotchPilot-0.7.1-arm64.dmg" length="4540416" type="application/octet-stream" sparkle:installationType="application" sparkle:edSignature="+G7UoMbeDdRrHW6mSahoK1O3wh81DKGBLjgbaLCvVIYZoTUEM/NLunZqbwQH+CBvYhJTVdhofyArLUTafW6rDQ=="></enclosure></item></channel></rss><!-- sparkle-signatures:
+edSignature: opb9AbwWb/DGtOmbVhzHeJnaMbHuUkrf3xYDXEF1eGEBWUQio8nMfzd201NZdwYUn+wccgobWRyIPtuMAILfAg==
+length: 1346
 -->
