@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
 IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
---><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>NotchPilot</title><sparkle:bundleIdentifier>com.heyedwardchen.NotchPilot</sparkle:bundleIdentifier><item><title>NotchPilot 0.7.1</title><sparkle:version>8</sparkle:version><sparkle:shortVersionString>0.7.1</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description sparkle:format="plain-text">- 修复接拔外接显示器或从睡眠中唤醒后，刘海面板下移、遮挡窗口内容的问题。面板会自动贴回所选屏幕的顶部中央。
-- 在面板展开或收起时切换显示器，面板不会再被之前的动画拉回原位。</description><enclosure url="https://github.com/eddysaynun/NotchPilot/releases/download/v0.7.1/NotchPilot-0.7.1-arm64.dmg" length="4540416" type="application/octet-stream" sparkle:installationType="application" sparkle:edSignature="+G7UoMbeDdRrHW6mSahoK1O3wh81DKGBLjgbaLCvVIYZoTUEM/NLunZqbwQH+CBvYhJTVdhofyArLUTafW6rDQ=="></enclosure></item></channel></rss><!-- sparkle-signatures:
-edSignature: opb9AbwWb/DGtOmbVhzHeJnaMbHuUkrf3xYDXEF1eGEBWUQio8nMfzd201NZdwYUn+wccgobWRyIPtuMAILfAg==
-length: 1346
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>NotchPilot</title><sparkle:bundleIdentifier>com.heyedwardchen.NotchPilot</sparkle:bundleIdentifier><item><title>NotchPilot 0.7.2</title><sparkle:version>9</sparkle:version><sparkle:shortVersionString>0.7.2</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description sparkle:format="plain-text">- 修复工作台账号、状态和活跃时段菜单展开后选项变灰、无法选择的问题。窄窗口下，点击「筛选」按钮的任意位置都能打开菜单。
+- 新增「像素」和「柔光」两套提示音，共 10 个短音，分别用于任务完成、等待回复、出错、中断和审批。在「偏好设置 → 声音 → 批量设置」中可一键切换，也可逐项试听和混搭。原来的推荐搭配保留为「经典」。
+- 首次安装默认选用「像素」，提醒音开关仍默认关闭。升级会保留已有的音效选择、音量和开关状态。</description><enclosure url="https://github.com/eddysaynun/NotchPilot/releases/download/v0.7.2/NotchPilot-0.7.2-arm64.dmg" length="4856502" type="application/octet-stream" sparkle:installationType="application" sparkle:edSignature="ZBei/qayQXLeN4RUNLYOJrv4mH3B842iRYAuH58DFbCfFdkFpc5AuiP9lL3R65qxIY5fVymNAZCRv3lHxr/KBw=="></enclosure></item></channel></rss><!-- sparkle-signatures:
+edSignature: EYn6MT69Wm51pP1x2fUW3DUV+ME3Kv4vz+xwvVtFBDMGZmUNzFRQ706xh6B9alPKjVuHV3fumgxiH0j9CHd5Dg==
+length: 1693
 -->
