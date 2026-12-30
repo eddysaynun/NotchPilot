@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
 IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
---><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>NotchPilot</title><sparkle:bundleIdentifier>com.heyedwardchen.NotchPilot</sparkle:bundleIdentifier><item><title>NotchPilot 0.6.0</title><sparkle:version>6</sparkle:version><sparkle:shortVersionString>0.6.0</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description sparkle:format="plain-text">- 提示音从 6 种扩展到 20 种。新增木音、水滴、轻跃、清瓷、低鸣和风铃，还可选用 ~/Library/Sounds 中的个人音效。
-- 完成、待回复、出错、中断和审批可以分别选音或静音。在「偏好设置 → 声音」里点播放图标试听，或点「使用推荐搭配」一次设好。升级保留原有开关、音量和默认音效。
-- 可设置每日免打扰，也可右键静音单个会话。审批仍会送达。多个任务同时触发提醒时只响一次，任务提示音不会打断审批音。
-- 点击工作台右上角的时钟，回看最近 30 条任务通知并返回对应会话。记录只保留在内存中，退出应用后清空。
-- 工作台支持搜索最近回复和完整项目路径，显示匹配片段。点「最后活动」可按时间排序，再次打开应用时保留排序。</description><enclosure url="https://github.com/eddysaynun/NotchPilot/releases/download/v0.6.0/NotchPilot-0.6.0-arm64.dmg" length="4471457" type="application/octet-stream" sparkle:installationType="application" sparkle:edSignature="WYqzksSpCR4IqmHu/ICapH8ht/b5G/tE0qP5MOTv01AGVAJymQj4I6Pe0VPTgHcGdV9YMt4A0a4tvQ8yWIc8CA=="></enclosure></item></channel></rss><!-- sparkle-signatures:
-edSignature: 3zsF8YadyTGH6ebmO0i47cYPqSQNORyUIHaMN+xz95o4+94YDNXmwGlXM8DBEWCNcCiGGHF48PKP4N2LDq7fCQ==
-length: 1953
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>NotchPilot</title><sparkle:bundleIdentifier>com.heyedwardchen.NotchPilot</sparkle:bundleIdentifier><item><title>NotchPilot 0.7.0</title><sparkle:version>7</sparkle:version><sparkle:shortVersionString>0.7.0</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description sparkle:format="plain-text">- 在 macOS 26 及更新版本中，NotchPilot 主题为工作台筛选栏、刘海筛选栏和会话详情工具栏加入原生 Liquid Glass。旧系统使用标准材质。开启降低透明度或高对比度时，这些控件会改用实色背景。
+- 用侧栏切换工作台、用量、接入和设置。按 ⌘F 搜索会话，按回车进入结果列表，用上下方向键选择，按空格键查看详情或按回车打开会话。
+- 可在 24 小时活动图上拖动选择时段，也可用菜单或左右方向键切换。窄窗口会把账号移到标题下方，留出更多空间显示会话名称。
+- 9 套主题分别保留自定义的浅色和深色配色。提升文字对比度时，保存的原始色值保持不变。
+- 声音页支持撤销上一次批量设置。菜单栏可直接打开最近通知，清空前会先确认。长审批参数可单独滚动，操作按钮始终可见。</description><enclosure url="https://github.com/eddysaynun/NotchPilot/releases/download/v0.7.0/NotchPilot-0.7.0-arm64.dmg" length="4539650" type="application/octet-stream" sparkle:installationType="application" sparkle:edSignature="1mNJWDmUckyMwegHK2qxE5PduePW+Gnr1kRC+1Ra1Pm1Bgmi1zwhop5SzpobdhkDDVqzfSnT6RGjTB6dUGNOBg=="></enclosure></item></channel></rss><!-- sparkle-signatures:
+edSignature: aWLzfLQ0lFS/1Yuq/UrVa7Bdr6euOKuZ80F8LOtcjimpJkZPU/IN/5Vt/gLitxNOyep4WIOhxEMORZ52iwLuBQ==
+length: 2004
 -->
