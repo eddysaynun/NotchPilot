@@ -4,20 +4,20 @@ import PilotCore
 
 struct IntegrationsView: View {
     @ObservedObject var model: Model
+    @Environment(\.palette) private var palette
     @State private var renaming: Agent?
     @State private var name = ""
     @State private var removing: Agent?
 
     var body: some View {
         HStack {
-            Text("接入管理").font(.system(size: 21, weight: .semibold))
-            Spacer()
             if !model.prefs.agents.isEmpty {
                 let reports = model.usage
                 TimelineView(.explicit(quotaRefreshDates(for: reports.flatMap(\.limits)))) { clock in
                     quotaMenu(reports, at: clock.date)
                 }
             }
+            Spacer()
             Menu {
                 ForEach(Client.allCases, id: \.self) { client in
                     Button(client.rawValue + "…") { choose(client) }
@@ -53,8 +53,8 @@ struct IntegrationsView: View {
                     Text("近 24 小时").frame(width: 88, alignment: .trailing)
                     Text("监控").frame(width: 64)
                     Text("审批").frame(width: 64)
-                    Color.clear.frame(width: 26)
-                }.font(.caption).foregroundStyle(.secondary).frame(height: 36)
+                    Color.clear.frame(width: 28)
+                }.font(.caption).foregroundStyle(palette.secondary).frame(height: 36)
                 ForEach(model.prefs.agents) { agent in
                     Divider()
                     accountRow(agent)
@@ -68,7 +68,7 @@ struct IntegrationsView: View {
                     HStack(spacing: 12) {
                         Text(agent.name).fontWeight(.medium)
                         Text((agent.root().path as NSString).abbreviatingWithTildeInPath)
-                            .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                            .font(.system(size: 11, design: .monospaced)).foregroundStyle(palette.secondary)
                             .lineLimit(1).truncationMode(.middle)
                         Spacer()
                         Button("添加") { save(agent.client, name: agent.name, root: agent.root()) }.controlSize(.regular)
@@ -77,7 +77,7 @@ struct IntegrationsView: View {
             }
         }
         if !model.bridgeReady {
-            Label("审批服务不可用，请检查诊断页", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+            Label("审批服务不可用，请检查诊断页", systemImage: "exclamationmark.triangle").foregroundStyle(palette.warning)
         }
     }
 
@@ -133,18 +133,18 @@ struct IntegrationsView: View {
                 HStack(spacing: 6) {
                     Text(agent.name).fontWeight(.semibold).lineLimit(1)
                     if !agent.name.localizedCaseInsensitiveContains(agent.client.rawValue) {
-                        Text(agent.client.rawValue).font(.caption).foregroundStyle(.secondary)
+                        Text(agent.client.rawValue).font(.caption).foregroundStyle(palette.secondary)
                     }
                 }
-                Text(path).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                Text(path).font(.system(size: 11, design: .monospaced)).foregroundStyle(palette.secondary)
                     .lineLimit(1).truncationMode(.middle).help(path)
             }.frame(maxWidth: .infinity, alignment: .leading)
             Group {
-                if !available { Text("目录不可用").foregroundStyle(.orange) }
+                if !available { Text("目录不可用").foregroundStyle(palette.warning) }
                 else if !enabled { Text("已暂停") }
                 else if model.refreshing || !model.ready { Text("读取中") }
                 else { Text("\(count) 个会话").monospacedDigit() }
-            }.font(.caption).foregroundStyle(.secondary).frame(width: 88, alignment: .trailing)
+            }.font(.caption).foregroundStyle(palette.secondary).frame(width: 88, alignment: .trailing)
             Switch(label: "监控 " + agent.name, value: Binding(get: {
                 !model.prefs.disabled.contains(agent.id)
             }, set: { enabled in
@@ -157,7 +157,7 @@ struct IntegrationsView: View {
                 }, set: { model.changeHook(agent, enable: $0) }))
                     .disabled(!connected && (!model.bridgeReady || !available)).frame(width: 64)
             } else {
-                Text("—").foregroundStyle(.secondary).frame(width: 64).help("仅支持会话监控")
+                Text("—").foregroundStyle(palette.secondary).frame(width: 64).help("仅支持会话监控")
             }
             Menu {
                 if agent.client == .claude || agent.client == .hermes {
@@ -173,8 +173,9 @@ struct IntegrationsView: View {
                 Divider()
                 Button("移除账号…", role: .destructive) { removing = agent }
             } label: {
-                Image(systemName: "ellipsis").frame(width: 26, height: 28).contentShape(Rectangle())
-            }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).help("管理 " + agent.name)
+                Image(systemName: "ellipsis").frame(width: 28, height: 28).contentShape(Rectangle())
+            }.menuStyle(.button).buttonStyle(HighlightButtonStyle()).menuIndicator(.hidden)
+                .help("管理 " + agent.name).accessibilityLabel("管理 " + agent.name)
         }.frame(minHeight: 66)
     }
 

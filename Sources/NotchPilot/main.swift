@@ -34,8 +34,13 @@ if CommandLine.arguments.dropFirst().first == "--hook" {
 
 let app = NSApplication.shared
 if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--preview" {
-    try MainActor.assumeIsolated { try preview(URL(fileURLWithPath: CommandLine.arguments[2])) }
-    exit(0)
+    do {
+        try MainActor.assumeIsolated { try preview(URL(fileURLWithPath: CommandLine.arguments[2])) }
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data("导出预览失败，\(error.localizedDescription)\n".utf8))
+        exit(1)
+    }
 }
 let lockURL = FileManager.default.temporaryDirectory.appendingPathComponent("notch-pilot.lock")
 let lockFD = open(lockURL.path, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)

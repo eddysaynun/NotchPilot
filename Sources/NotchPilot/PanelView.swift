@@ -2,13 +2,13 @@ import SwiftUI
 import PilotCore
 
 let amber = Color(red: 1, green: 0.75, blue: 0.31)
-let soft = Color.white.opacity(0.58)
+let soft = Color(rgb: 0xb9c0ca)
 extension Phase {
     var color: Color {
         switch self {
         case .waiting: return amber
         case .running: return .white
-        case .failed: return .red
+        case .failed: return Color(rgb: 0xff8e92)
         case .done: return .white.opacity(0.8)
         default: return soft
         }
@@ -101,7 +101,7 @@ struct TinyButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: icon).font(.system(size: 13, weight: .medium))
-                .foregroundStyle(over ? .white : tint).frame(width: 26, height: 25)
+                .foregroundStyle(over ? .white : tint).frame(width: 28, height: 28)
                 .background(.white.opacity(over ? 0.14 : 0), in: RoundedRectangle(cornerRadius: 7))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).help(name).accessibilityLabel(name).onHover { over = $0 }
@@ -110,8 +110,11 @@ struct TinyButton: View {
 
 struct PanelView: View {
     @ObservedObject var model: Model
+    @Environment(\.colorSchemeContrast) private var contrast
     var body: some View {
-        VStack(spacing: 0) {
+        let theme = model.prefs.theme
+        let colors = theme.panel(increasedContrast: contrast == .increased)
+        return VStack(spacing: 0) {
             if model.expanded {
                 crown.frame(height: model.bar)
             } else {
@@ -132,13 +135,12 @@ struct PanelView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(LinearGradient(colors: [.black, model.expanded ? model.prefs.theme.effective(true).bg : .black], startPoint: .top, endPoint: .bottom))
+        .background(LinearGradient(colors: [.black, model.expanded ? colors.bg : .black], startPoint: .top, endPoint: .bottom))
         .clipShape(Notch()).contentShape(Notch())
-        .contrast(model.prefs.theme.contrast ? 1.22 : 1)
-        .foregroundStyle(model.prefs.theme.effective(true).fg).buttonStyle(.plain).font(.system(size: 13, design: model.prefs.theme.type.design))
+        .foregroundStyle(colors.fg).buttonStyle(.plain).font(.system(size: 13, design: model.prefs.theme.type.design))
         .fontDesign(model.prefs.theme.type.design)
-        .environment(\.colorScheme, .dark).environment(\.palette, model.prefs.theme.effective(true))
-        .tint(model.prefs.theme.signal)
+        .environment(\.colorScheme, .dark).environment(\.palette, colors)
+        .tint(colors.accent)
     }
 
     private var crown: some View {
@@ -176,12 +178,13 @@ struct PanelView: View {
                         if let countdown = limit.resetCountdown(at: now) {
                             Text(countdown).foregroundStyle(soft).fixedSize()
                         }
-                        if !warning && session.limits.contains(where: { prefs.quotas.warns($0, at: now) }) {
+                        let overflow = quotas.additionalWarning(using: prefs.quotas, at: now)
+                        let anyWarning = session.limits.contains { prefs.quotas.warns($0, at: now) }
+                        if anyWarning || overflow {
                             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(amber)
-                                .accessibilityLabel("其他周期已达到预警值")
+                                .accessibilityLabel(warning ? "额度已达到预警值" : anyWarning ? "其他周期已达到预警值" : "其他账号已达到预警值")
                         }
                         if more > 0 {
-                            let overflow = quotas.additionalWarning(using: prefs.quotas, at: now)
                             Text("+\(more)").font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(overflow ? amber : .white)
                                 .padding(.horizontal, 4).padding(.vertical, 1)
@@ -197,47 +200,55 @@ struct PanelView: View {
     }
 
     private var dashboard: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 3) {
-                ForEach(Filter.allCases, id: \.self) { filter in
-                    let selected = model.filter == filter
-                    Button {
-                        model.filter = filter
-                        model.resize()
-                    } label: {
-                        Text(filter.rawValue)
-                            .font(.system(size: 11, weight: selected ? .semibold : .regular))
-                            .foregroundStyle(selected ? .white : soft)
-                            .padding(.horizontal, 10).frame(height: 22)
-                            .background(.white.opacity(selected ? 0.13 : 0), in: Capsule())
-                            .contentShape(Capsule())
-                    }
+        let visible = model.visible
+        return ScrollView {
+            LazyVStack(spacing: 0) {
+                if visible.isEmpty {
+                    Text(!model.ready ? "正在读取本地会话…" : model.filter == .all ? "过去 24 小时没有会话" :
+                         model.filter == .starred ? "右键会话即可关注" : "暂无匹配的会话")
+                        .foregroundStyle(soft).frame(maxWidth: .infinity, minHeight: 80)
                 }
-                Spacer()
+                ForEach(visible) { session in
+                    SessionRow(model: model, session: session)
+                }
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack(spacing: 10) {
+                HStack(spacing: 1) {
+                    ForEach(Filter.allCases, id: \.self) { filter in
+                        let selected = model.filter == filter
+                        Button {
+                            model.filter = filter
+                            model.resize()
+                        } label: {
+                            Text(filter.rawValue)
+                                .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                                .padding(.horizontal, 12).frame(height: 28)
+                                .background(.primary.opacity(selected ? 0.16 : 0), in: Capsule())
+                                .contentShape(Capsule())
+                        }
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }.padding(3).controlSurface(model.prefs.theme)
+                Spacer(minLength: 0)
                 if !model.requests.isEmpty {
-                    Button("待审批 \(model.requests.count)") { model.show(.approvals) }
-                        .foregroundStyle(amber).padding(.trailing, 12)
+                    Button { model.show(.approvals) } label: {
+                        Text("待审批 \(model.requests.count)").foregroundStyle(amber)
+                            .padding(.horizontal, 8).frame(minHeight: 28).contentShape(Rectangle())
+                    }.buttonStyle(HighlightButtonStyle())
                 }
                 Button(action: model.manage) {
                     HStack(spacing: 5) {
                         Text("工作台")
-                        Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .semibold))
-                    }.font(.system(size: 11)).foregroundStyle(soft).padding(.trailing, 9)
-                }
+                        Image(systemName: "arrow.up.right").font(.system(size: 11, weight: .medium))
+                    }.font(.callout).foregroundStyle(soft).padding(.horizontal, 10)
+                        .frame(minHeight: 28).contentShape(Rectangle())
+                }.buttonStyle(HighlightButtonStyle())
             }.frame(height: PanelMetrics.filters)
-            let visible = model.visible
-            if visible.isEmpty {
-                Text(!model.ready ? "正在读取本地会话…" : model.filter == .all ? "过去 24 小时没有会话" :
-                     model.filter == .starred ? "右键会话即可关注" : "暂无匹配的会话")
-                    .foregroundStyle(soft).frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(visible) { session in SessionRow(model: model, session: session) }
-                    }
-                }.scrollBounceBehavior(.basedOnSize)
-            }
-        }.padding(.bottom, PanelMetrics.bottom)
+        }
+        .padding(.bottom, PanelMetrics.bottom)
     }
 }
 
@@ -253,7 +264,8 @@ private struct PanelActions: View {
                 } label: {
                     HStack(spacing: 4) { Image(systemName: "bell.fill"); Text("\(model.attention)") }
                         .foregroundStyle(amber).font(.system(size: 12, weight: .semibold))
-                }
+                        .frame(minWidth: 28, minHeight: 24).contentShape(Rectangle())
+                }.accessibilityLabel("\(model.attention) 个待处理")
             } else {
                 HStack(spacing: 4) {
                     Wave(live: model.prefs.animate && !model.active.isEmpty, tint: model.active.isEmpty ? soft : .white)
@@ -276,8 +288,8 @@ private struct PanelActions: View {
 }
 
 enum PanelMetrics {
-    static let row: CGFloat = 70
-    static let filters: CGFloat = 34
+    static func rowHeight(privateMode: Bool) -> CGFloat { privateMode ? 52 : 72 }
+    static let filters: CGFloat = 46
     static let bottom: CGFloat = 10
 }
 
@@ -314,93 +326,80 @@ struct SessionRow: View {
         }
     }
 
-    private func badge(_ text: String) -> some View {
-        Text(text).lineLimit(1).font(.system(size: 10, weight: .medium))
-            .foregroundStyle(.white.opacity(0.72)).padding(.horizontal, 6).frame(height: 17)
-            .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
-    }
-
     private func shortAge(_ now: Date) -> String {
         let elapsed = max(0, Int(now.timeIntervalSince(session.updated)))
         if elapsed < 60 { return "刚刚" }
-        return elapsed < 3600 ? "\(elapsed / 60)m" : "\(elapsed / 3600)h"
+        return elapsed < 3600 ? "\(elapsed / 60) 分钟" : "\(elapsed / 3600) 小时"
     }
 
-    @ViewBuilder private var descriptionLines: some View {
+    @ViewBuilder private var text: some View {
         let s = session
         if model.hiddenText {
             Text(s.phase.rawValue + " · " + s.privateLabel).foregroundStyle(statusColor)
         } else {
             let prompt = s.promptPreview
             let result = s.reply.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            if !prompt.isEmpty && prompt != s.displayTitle {
-                Text("你 · " + prompt).foregroundStyle(.white.opacity(0.64))
+            let ongoing = s.phase.live || s.phase == .stopped
+            let description = ongoing && !prompt.isEmpty && prompt != s.displayTitle ? prompt : result
+            if !description.isEmpty && description != s.displayTitle {
+                Text(verbatim: description).foregroundStyle(soft)
             }
-            if s.phase.live || s.phase == .stopped || s.phase == .failed {
-                HStack(spacing: 7) {
-                    Text(s.phase.rawValue).foregroundStyle(statusColor).fixedSize()
-                    let info = s.phase == .failed || activity.isEmpty ? result : activity
-                    if !info.isEmpty { Text("· " + info).foregroundStyle(soft) }
+            HStack(spacing: 6) {
+                Text(s.phase.rawValue).fontWeight(.medium).foregroundStyle(statusColor).fixedSize()
+                if ongoing, !activity.isEmpty, activity != s.phase.rawValue {
+                    Text("· " + activity).foregroundStyle(soft)
                 }
-            } else {
-                Text(result.isEmpty ? s.phase.rawValue : result).foregroundStyle(soft)
-            }
+                Spacer(minLength: 8)
+                if !s.cwd.isEmpty && s.displayTitle != s.project {
+                    Text(verbatim: s.project).truncationMode(.middle).foregroundStyle(soft)
+                    Text("·").foregroundStyle(soft)
+                }
+                Text(s.agent.name).foregroundStyle(soft).truncationMode(.middle).layoutPriority(1)
+                if !s.model.isEmpty { Text(s.model).foregroundStyle(soft).truncationMode(.middle) }
+            }.font(.system(size: 11))
         }
     }
 
     var body: some View {
         let s = session
-        HStack(spacing: 6) {
+        let title = model.hiddenText ? s.agent.name : s.displayTitle
+        let height = PanelMetrics.rowHeight(privateMode: model.hiddenText)
+        return HStack(spacing: 4) {
             Button { model.jump(s) } label: {
-                HStack(alignment: .top, spacing: 9) {
+                HStack(alignment: .top, spacing: 10) {
                     Image(systemName: s.phase.icon)
-                        .font(.system(size: 12, weight: .medium)).foregroundStyle(statusColor)
-                        .frame(width: 16, height: 17).help(s.phase.rawValue)
+                        .font(.system(size: 13, weight: .medium)).foregroundStyle(statusColor)
+                        .frame(width: 16, height: 17).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
                             if model.prefs.stars.contains(s) {
-                                Image(systemName: "star.fill").foregroundStyle(amber).font(.system(size: 10))
+                                Image(systemName: "star.fill").foregroundStyle(amber).font(.caption)
                                     .accessibilityLabel("已关注")
                             }
                             if model.prefs.muted.contains(s) {
-                                Image(systemName: "bell.slash.fill").foregroundStyle(soft).font(.system(size: 10))
+                                Image(systemName: "bell.slash.fill").foregroundStyle(soft).font(.caption)
                                     .accessibilityLabel("已静音")
                             }
-                            if !model.hiddenText && !s.cwd.isEmpty && s.displayTitle != s.project {
-                                Text(s.project).lineLimit(1).truncationMode(.middle).frame(maxWidth: 144, alignment: .leading).fixedSize(horizontal: true, vertical: false)
-                                Text("·").foregroundStyle(soft)
-                            }
-                            Text(model.hiddenText ? s.agent.name : s.displayTitle)
+                            Text(verbatim: title).font(.body.weight(.semibold))
                                 .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                            if !model.hiddenText {
-                                badge(s.agent.name).frame(maxWidth: 84).fixedSize(horizontal: true, vertical: false)
-                                if !s.model.isEmpty { badge(s.model).frame(maxWidth: 96).fixedSize(horizontal: true, vertical: false) }
-                            }
-                        }.font(.system(size: 12.5, weight: .semibold)).frame(height: 17)
-                        descriptionLines.font(.system(size: 11.5)).lineLimit(1)
+                            TimelineView(.periodic(from: .now, by: 30)) { ctx in
+                                Text(shortAge(ctx.date)).monospacedDigit().font(.caption).foregroundStyle(soft)
+                            }.fixedSize()
+                        }
+                        text.font(.callout).lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }.frame(maxHeight: .infinity).contentShape(Rectangle())
-            }
+            }.accessibilityHint(s.openLabel)
             Button { model.show(.details(s.id)) } label: {
-                VStack {
-                    if over {
-                        Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
-                            .frame(height: 17)
-                    } else {
-                        TimelineView(.periodic(from: .now, by: 30)) { ctx in
-                            Text(shortAge(ctx.date)).monospacedDigit().font(.system(size: 10))
-                                .foregroundStyle(soft).frame(height: 17)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                }.padding(.top, (model.hiddenText || s.promptPreview.isEmpty || s.promptPreview == s.displayTitle) ? 16 : 7)
-                    .frame(width: 30).contentShape(Rectangle())
-            }.help("会话详情").accessibilityLabel("会话详情")
+                Image(systemName: "chevron.right").font(.callout.weight(.semibold))
+                    .foregroundStyle(over ? .white : soft)
+                    .frame(width: 28).frame(maxHeight: .infinity).contentShape(Rectangle())
+            }.help("会话详情").accessibilityLabel("会话详情").accessibilityValue(title)
         }
-        .padding(.leading, 10).padding(.trailing, 6).frame(height: PanelMetrics.row - 4)
-        .background(.white.opacity(over ? 0.10 : 0), in: RoundedRectangle(cornerRadius: 11))
-        .frame(height: PanelMetrics.row).onHover { over = $0 }
+        .padding(.leading, 10).padding(.trailing, 2).frame(height: height - 4)
+        .background(.white.opacity(over ? 0.09 : 0), in: RoundedRectangle(cornerRadius: 11))
+        .frame(height: height).onHover { over = $0 }
         .contextMenu { SessionMenu(model: model, session: s) { model.show(.details(s.id)) } }
     }
 }

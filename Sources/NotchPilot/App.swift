@@ -111,7 +111,12 @@ final class Controller: NSObject, NSApplicationDelegate {
                                                          name: NSWorkspace.didWakeNotification, object: nil)
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if handleEditingShortcut(event) { return nil }
-            if event.keyCode == 53, self?.model.expanded == true { self?.collapse(); return nil }
+            if let self, let manager = self.manager, event.window === manager,
+               manager.attachedSheet == nil, self.handleManagerShortcut(event) { return nil }
+            if let self, event.keyCode == 53, event.window === self.panel, self.model.expanded {
+                self.collapse()
+                return nil
+            }
             return event
         }
         model.readServices()
@@ -432,24 +437,40 @@ final class Controller: NSObject, NSApplicationDelegate {
         return true
     }
 
+    // Accessory apps have no main menu to provide the standard window commands.
+    private func handleManagerShortcut(_ event: NSEvent) -> Bool {
+        let keys = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        let key = event.charactersIgnoringModifiers?.lowercased()
+        if keys == [.command, .shift], key == "?" || key == "/" {
+            model.showingHelp = true
+            return true
+        }
+        guard keys == .command else { return false }
+        switch key {
+        case "1": model.section = .sessions
+        case "2": model.section = .usage
+        case "3": model.section = .integrations
+        case ",": model.section = .general
+        case "f":
+            model.section = .sessions
+            model.focusSearch = true
+        case "r": if !model.refreshing { model.refresh() }
+        case "w": manager?.performClose(nil)
+        case "q": NSApp.terminate(nil)
+        default: return false
+        }
+        return true
+    }
+
     private func openManager(_ section: SectionID? = nil) {
         collapse()
         model.readServices()
         if let section { model.section = section }
         if manager == nil {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 840, height: 660),
+            let window = NSWindow(contentRect: .zero,
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                   backing: .buffered, defer: false)
-            window.appearance = model.prefs.theme.mode.appearance
-            window.title = "NotchPilot"
-            window.titlebarAppearsTransparent = true
-            window.titleVisibility = .hidden
-            window.isReleasedWhenClosed = false
-            window.isMovableByWindowBackground = true
-            window.minSize = NSSize(width: 740, height: 560)
-            let host = NSHostingView(rootView: ManagerView(model: model))
-            host.sizingOptions = []
-            window.contentView = host
+            configureManagerWindow(window, model: model)
             window.center()
             window.setFrameAutosaveName("PilotDashboard")
             manager = window
@@ -480,8 +501,10 @@ final class Controller: NSObject, NSApplicationDelegate {
             option.representedObject = key
             return option
         }
-        add("管理 NotchPilot…", "manage")
+        add("工作台", "sessions")
+        add("偏好设置…", "general")
         add(model.expanded ? "收起面板" : "展开面板", "toggle")
+        add("最近通知", "history")
         add("刷新会话", "refresh")
         menu.addItem(.separator())
         add("隐藏会话内容", "privacy").state = model.hiddenText ? .on : .off
@@ -495,6 +518,7 @@ final class Controller: NSObject, NSApplicationDelegate {
             }
         }
         menu.addItem(.separator())
+        add("使用说明", "help")
         add("检查更新…", "updates")
         add("退出 NotchPilot", "quit")
         menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
@@ -507,6 +531,13 @@ final class Controller: NSObject, NSApplicationDelegate {
             return
         }
         switch key {
+        case "sessions": openManager(.sessions)
+        case "general": openManager(.general)
+        case "help", "history":
+            openManager()
+            guard manager?.attachedSheet == nil else { return }
+            model.showingHistory = key == "history"
+            model.showingHelp = key == "help"
         case "quit": NSApp.terminate(nil)
         case "toggle": toggle()
         case "refresh": model.refresh()

@@ -10,7 +10,7 @@ enum SectionID: String, CaseIterable {
         switch self {
         case .theme: return "circle.lefthalf.filled"
         case .general: return "gearshape"
-        case .sessions: return "square.grid.2x2"
+        case .sessions: return "rectangle.stack"
         case .integrations: return "point.3.connected.trianglepath.dotted"
         case .notifications: return "bell"
         case .display: return "macbook"
@@ -21,7 +21,26 @@ enum SectionID: String, CaseIterable {
         case .about: return "info.circle"
         }
     }
-    var settings: Bool { self != .sessions && self != .usage && self != .integrations }
+    var title: String {
+        switch self {
+        case .usage: return "账号用量"
+        case .integrations: return "接入管理"
+        case .about: return "关于 NotchPilot"
+        default: return rawValue
+        }
+    }
+}
+
+@MainActor
+func configureManagerWindow(_ window: NSWindow, model: Model) {
+    window.appearance = model.prefs.theme.mode.appearance
+    window.toolbarStyle = .unified
+    window.isReleasedWhenClosed = false
+    window.minSize = NSSize(width: 740, height: 560)
+    let host = NSHostingController(rootView: ManagerView(model: model))
+    host.sizingOptions = []
+    window.contentViewController = host
+    window.setFrame(NSRect(x: 0, y: 0, width: 960, height: 680), display: false)
 }
 
 @MainActor
@@ -31,62 +50,66 @@ struct ManagerView: View {
         self.model = model
         self.updates = model.updates
     }
-    static let leadingInset: CGFloat = 24
+
     @ObservedObject var model: Model
     @Environment(\.colorScheme) private var scheme
-    @State private var showingHelp = false
-    @State private var showingHistory = false
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var sessionQuery = SessionQuery()
-    @State private var hover: SectionID?
-    private var dark: Bool { scheme == .dark }
-    private var palette: Palette { model.prefs.theme.effective(dark) }
-    private var accent: Color { palette.accent }
-    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.6.0" }
+    @State private var columns = NavigationSplitViewVisibility.all
+    private var palette: Palette {
+        model.prefs.theme.interface(scheme == .dark, increasedContrast: contrast == .increased)
+    }
+    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.7.0" }
 
     var body: some View {
-        VStack(spacing: 0) {
-            navigation
-            if model.section == .sessions {
-                SessionsView(model: model, query: $sessionQuery)
-            } else {
-                HStack(alignment: .top, spacing: 0) {
-                    if model.section.settings { preferencesNav }
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 18) {
-                            if model.section != .about && model.section != .integrations {
-                                Text(model.section == .usage ? "账号用量" : model.section.rawValue)
-                                    .font(.system(size: 21, weight: .semibold))
-                            }
-                            switch model.section {
-                            case .theme: ThemeSettings(theme: $model.prefs.theme)
-                            case .general: general
-                            case .integrations: IntegrationsView(model: model)
-                            case .notifications: notifications
-                            case .display: display
-                            case .sound: SoundSettings(model: model)
-                            case .usage: usage
-                            case .shortcuts: shortcuts
-                            case .diagnostics: diagnostics
-                            case .about: about
-                            case .sessions: EmptyView()
-                            }
-                        }.frame(maxWidth: 720, alignment: .leading).padding(.horizontal, 28)
-                            .padding(.top, 18).padding(.bottom, 26).frame(maxWidth: .infinity)
-                    }.scrollBounceBehavior(.basedOnSize).id(model.section)
+        NavigationSplitView(columnVisibility: $columns) {
+            List(selection: $model.section) {
+                ForEach([SectionID.sessions, .usage, .integrations], id: \.self) { item in
+                    destination(item).badge(item == .sessions ? model.attention : 0)
+                }
+                Section("偏好设置") {
+                    ForEach([SectionID.general, .theme, .display, .notifications, .sound, .shortcuts], id: \.self) {
+                        destination($0)
+                    }
+                }
+                Section("支持") {
+                    destination(.diagnostics)
+                    destination(.about)
                 }
             }
+            .listStyle(.sidebar)
+            .navigationSplitViewColumnWidth(min: 152, ideal: 174, max: 212)
+            .accessibilityLabel("导航")
+        } detail: {
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .foregroundStyle(palette.fg)
+                .background(palette.bg.ignoresSafeArea())
+                .font(.system(.body, design: model.prefs.theme.type.design))
+                .fontDesign(model.prefs.theme.type.design)
+                .toggleStyle(.switch)
+                .navigationTitle(model.section.title)
+                .toolbar {
+                    ToolbarItemGroup(placement: .primaryAction) {
+                        Button { model.showingHistory.toggle() } label: {
+                            Label("最近通知", systemImage: "clock.arrow.circlepath")
+                        }
+                        .help("最近通知")
+                        .popover(isPresented: $model.showingHistory) { RecentNotices(model: model) }
+                        Button(action: model.refresh) {
+                            Label("刷新会话", systemImage: "arrow.clockwise")
+                        }
+                        .disabled(model.refreshing).keyboardShortcut("r").help("刷新会话 (⌘R)")
+                        Button { model.showingHelp = true } label: {
+                            Label("使用说明", systemImage: "questionmark.circle")
+                        }.help("使用说明 (⌘?)")
+                    }
+                }
         }
-        .background(palette.bg)
-        .foregroundStyle(palette.fg)
-        .sheet(isPresented: $showingHelp) {
+        .sheet(isPresented: $model.showingHelp) {
             HelpView { model.section = $0 }
         }
         .environment(\.palette, palette)
-        .environment(\.frost, model.prefs.theme.frost(dark))
-        .fontDesign(model.prefs.theme.type.design)
-        .ignoresSafeArea().tint(accent)
-        .toggleStyle(.switch).controlSize(.small)
-        .font(.system(size: 13, design: model.prefs.theme.type.design))
         .onChange(of: model.hiddenText) { _, hidden in
             if hidden { sessionQuery.text = "" }
         }
@@ -95,87 +118,38 @@ struct ManagerView: View {
                 sessionQuery.accountID = nil
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.readServices() }
-        .background {
-            Button("") { NSApp.keyWindow?.performClose(nil) }.keyboardShortcut("w").hidden()
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if !model.preview { model.readServices() }
         }
     }
 
-    private func toolbarIcon(_ name: String) -> some View {
-        Image(systemName: name)
-            .resizable().scaledToFit()
-            .frame(width: 16, height: 16)
-            .foregroundStyle(palette.fg)
-            .frame(width: 28, height: 28)
-            .contentShape(Rectangle())
+    private func destination(_ item: SectionID) -> some View {
+        Label(item.rawValue, systemImage: item.symbol).tag(item)
     }
 
-    private var navigation: some View {
-        HStack(spacing: 8) {
-            BrandMark(tint: model.prefs.theme.frost(dark) == nil ? accent : palette.fg)
-                .frame(width: 24, height: 24)
-            Text(productName).font(.system(size: 17, weight: .bold, design: .rounded))
-            Spacer()
-            ForEach([SectionID.sessions, .usage, .integrations, .general], id: \.self) { section in
-                let selected = section == model.section || (section == .general && model.section.settings)
-                Button { model.section = section } label: {
-                    Text(section == .general ? "偏好设置" : section.rawValue)
-                        .font(.system(size: 13, weight: selected ? .semibold : .medium, design: model.prefs.theme.type.design))
-                        .foregroundStyle(selected ? accent : palette.fg.opacity(model.prefs.theme.secondaryOpacity))
-                        .padding(.horizontal, 12).frame(height: 31)
-                        .background(accent.opacity(selected ? 0.11 : hover == section ? 0.06 : 0), in: Capsule())
-                        .contentShape(Capsule())
-                }.buttonStyle(.plain).onHover { hover = $0 ? section : nil }
-            }
-            Spacer()
-            HStack(spacing: 4) {
-                Button { showingHistory.toggle() } label: {
-                    toolbarIcon("clock.arrow.circlepath")
-                }.buttonStyle(.plain).help("最近通知").accessibilityLabel("最近通知")
-                    .popover(isPresented: $showingHistory, arrowEdge: .bottom) { RecentNotices(model: model) }
-                Button(action: model.refresh) {
-                    toolbarIcon("arrow.clockwise.circle")
-                }.buttonStyle(.plain).keyboardShortcut("r").help("刷新会话 (⌘R)").disabled(model.refreshing)
-                Menu {
-                    Button("使用说明") { showingHelp = true }
-                    Button("关于 NotchPilot") { model.section = .about }
-                    Button("检查更新…") {
-                        model.section = .about
-                        updates.check()
-                    }.disabled(!updates.canCheck)
-                    Link("版本记录", destination: UpdateController.history)
-                    Button("诊断") { model.section = .diagnostics }
-                    Divider()
-                    Button("退出 NotchPilot") { NSApp.terminate(nil) }.keyboardShortcut("q")
-                } label: {
-                    toolbarIcon("ellipsis.circle")
-                }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).help("更多")
-            }.tint(palette.fg)
+    @ViewBuilder private var content: some View {
+        if model.section == .sessions {
+            SessionsView(model: model, query: $sessionQuery)
+        } else {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    switch model.section {
+                    case .theme: ThemeSettings(theme: $model.prefs.theme)
+                    case .general: general
+                    case .integrations: IntegrationsView(model: model)
+                    case .notifications: notifications
+                    case .display: display
+                    case .sound: SoundSettings(model: model)
+                    case .usage: usage
+                    case .shortcuts: shortcuts
+                    case .diagnostics: diagnostics
+                    case .about: about
+                    case .sessions: EmptyView()
+                    }
+                }.frame(maxWidth: model.section == .usage || model.section == .integrations ? 940 : 680, alignment: .leading)
+                    .padding(.horizontal, 24).padding(.vertical, 22).frame(maxWidth: .infinity)
+            }.scrollBounceBehavior(.basedOnSize).id(model.section)
         }
-        .font(.system(size: 15))
-        .padding(.horizontal, Self.leadingInset)
-        // Leave the top strip clear for the native window controls.
-        .padding(.top, 24)
-        .frame(height: 65)
-    }
-
-    private var preferencesNav: some View {
-        VStack(spacing: 3) {
-            ForEach(SectionID.allCases.filter(\.settings), id: \.self) { section in
-                let selected = section == model.section
-                Button { model.section = section } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: section.symbol).frame(width: 18)
-                        Text(section.rawValue).fontWeight(selected ? .semibold : .regular)
-                        Spacer()
-                    }.foregroundStyle(selected ? accent : palette.fg.opacity(model.prefs.theme.secondaryOpacity))
-                        .padding(.horizontal, 13).frame(height: 37)
-                        .background(accent.opacity(selected ? 0.10 : hover == section ? 0.04 : 0), in: RoundedRectangle(cornerRadius: 10))
-                        .contentShape(Rectangle())
-                }.buttonStyle(.plain).onHover { hover = $0 ? section : nil }
-            }
-            Spacer()
-        }.frame(width: 142).padding(.leading, Self.leadingInset).padding(.top, 18)
     }
 
     @ViewBuilder private var general: some View {
@@ -213,7 +187,7 @@ struct ManagerView: View {
             Divider()
             Row("bell.slash", "暂停任务通知") {
                 if let end = model.pauseLabel {
-                    Text("至 " + end).foregroundStyle(.secondary)
+                    Text("至 " + end).foregroundStyle(palette.secondary)
                     Button("立即恢复") { model.prefs.resumeNotifications() }
                 } else {
                     Menu("选择时长") {
@@ -226,15 +200,18 @@ struct ManagerView: View {
             Divider()
             Row("moon", "每日免打扰") {
                 if model.prefs.quietHours.enabled {
-                    if model.prefs.quietHours.start == model.prefs.quietHours.end {
-                        Text("起止时间相同，未生效").font(.caption).foregroundStyle(.orange)
-                    }
                     quietTime("开始时间", minutes: $model.prefs.quietHours.start)
-                    Text("至").foregroundStyle(.secondary)
+                    Text("至").foregroundStyle(palette.secondary)
                     quietTime("结束时间", minutes: $model.prefs.quietHours.end)
                 }
                 Switch(label: "每日免打扰", value: $model.prefs.quietHours.enabled)
             }.disabled(!model.prefs.notify).help("每天按本地时间暂停任务通知和提示音，审批不受影响")
+            if model.prefs.notify, model.prefs.quietHours.enabled,
+               model.prefs.quietHours.start == model.prefs.quietHours.end {
+                Label("起止时间相同，免打扰未生效", systemImage: "exclamationmark.triangle")
+                    .font(.callout).foregroundStyle(palette.warning)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 10)
+            }
             Divider()
             Row("star", "仅提醒已关注会话") {
                 Switch(label: "仅提醒已关注会话", value: $model.prefs.notifyStarredOnly)
@@ -276,7 +253,7 @@ struct ManagerView: View {
                     model.previewToast(phase)
                 } label: {
                     Image(systemName: "paperplane").frame(width: 28, height: 28).contentShape(Rectangle())
-                }.buttonStyle(.plain).help("发送测试通知").accessibilityLabel("发送" + label.title + "测试通知")
+                }.buttonStyle(HighlightButtonStyle()).help("发送测试通知").accessibilityLabel("发送" + label.title + "测试通知")
                 Switch(label: label.title, value: enabled).disabled(!model.prefs.notify)
             }
         }
@@ -322,7 +299,36 @@ struct ManagerView: View {
     }
 
     @ViewBuilder private var usage: some View {
-        GroupBoxView {
+        let reports = model.usage
+        if reports.isEmpty {
+            ContentUnavailableView {
+                Label("近期会话未报告额度", systemImage: "chart.bar")
+            } actions: {
+                Button("管理接入") { model.section = .integrations }
+            }.frame(minHeight: 156)
+        } else {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 254), spacing: 14, alignment: .top)],
+                      alignment: .leading, spacing: 14) {
+                ForEach(reports) { session in
+                    GroupBoxView {
+                        HStack(spacing: 5) {
+                            Text(session.agent.name).font(.headline).lineLimit(1)
+                                .truncationMode(.middle).help(session.agent.name)
+                            if model.prefs.footer { QuotaPin(model: model, agent: session.agent) }
+                            Spacer(minLength: 2)
+                            Text(session.limitDate, style: .time).monospacedDigit()
+                                .foregroundStyle(palette.secondary).font(.callout)
+                                .help("更新于 " + session.limitDate.formatted(date: .abbreviated, time: .standard))
+                        }.frame(minHeight: 44)
+                        ForEach(session.limits, id: \.minutes) { limit in
+                            Divider()
+                            QuotaRow(limit: limit, prefs: model.prefs).frame(minHeight: 84)
+                        }
+                    }
+                }
+            }
+        }
+        GroupBoxView("显示与预警") {
             Row("chart.bar", "在刘海面板显示额度") { Switch(label: "在刘海面板显示额度", value: $model.prefs.footer) }
             Divider()
             Row("clock", "顶栏优先周期") {
@@ -348,23 +354,6 @@ struct ManagerView: View {
                 }.labelsHidden().pickerStyle(.segmented).frame(width: 120)
             }
         }
-        if model.usage.isEmpty {
-            Text("近期会话未报告额度").foregroundStyle(.secondary)
-        }
-        ForEach(model.usage) { session in
-            GroupBoxView {
-                HStack {
-                    Text(session.agent.name).fontWeight(.semibold).lineLimit(1)
-                    if model.prefs.footer { QuotaPin(model: model, agent: session.agent) }
-                    Spacer()
-                    Text("更新于 " + session.limitDate.formatted(date: .omitted, time: .shortened)).foregroundStyle(.secondary).font(.caption)
-                }.frame(height: 56)
-                ForEach(session.limits, id: \.minutes) { limit in
-                    Divider()
-                    QuotaRow(limit: limit, prefs: model.prefs).padding(.vertical, 13)
-                }
-            }
-        }
     }
 
     @ViewBuilder private var shortcuts: some View {
@@ -375,17 +364,29 @@ struct ManagerView: View {
                 }.labelsHidden().frame(width: 115)
             }
         }
-        if model.keyConflict { Text("快捷键无法注册，请换一个组合。").foregroundStyle(.orange) }
+        if model.keyConflict { Text("快捷键无法注册，请换一个组合。").foregroundStyle(palette.warning) }
         GroupBoxView("当前窗口") {
-            Row("magnifyingglass", "搜索工作台会话") { Text("⌘ F").foregroundStyle(.secondary) }
+            Row("rectangle.stack", "工作台、用量、接入") { Text("⌘ 1 / 2 / 3").foregroundStyle(palette.secondary) }
             Divider()
-            Row("arrow.clockwise", "刷新会话") { Text("⌘ R").foregroundStyle(.secondary) }
+            Row("gearshape", "偏好设置") { Text("⌘ ,").foregroundStyle(palette.secondary) }
             Divider()
-            Row("chevron.up", "收起刘海面板") { Text("Esc").foregroundStyle(.secondary) }
+            Row("magnifyingglass", "搜索工作台会话") { Text("⌘ F").foregroundStyle(palette.secondary) }
             Divider()
-            Row("xmark", "关闭管理窗口") { Text("⌘ W").foregroundStyle(.secondary) }
+            Row("arrow.up.arrow.down", "在列表中选择会话") { Text("↑  ↓").foregroundStyle(palette.secondary) }
             Divider()
-            Row("power", "退出 NotchPilot") { Text("⌘ Q").foregroundStyle(.secondary) }
+            Row("info.circle", "查看会话详情") { Text("空格键").foregroundStyle(palette.secondary) }
+            Divider()
+            Row("arrow.up.right", "打开选中会话") { Text("Return").foregroundStyle(palette.secondary) }
+            Divider()
+            Row("arrow.clockwise", "刷新会话") { Text("⌘ R").foregroundStyle(palette.secondary) }
+            Divider()
+            Row("escape", "清空搜索或收起刘海面板") { Text("Esc").foregroundStyle(palette.secondary) }
+            Divider()
+            Row("xmark", "关闭管理窗口") { Text("⌘ W").foregroundStyle(palette.secondary) }
+            Divider()
+            Row("questionmark.circle", "使用说明") { Text("⌘ ?").foregroundStyle(palette.secondary) }
+            Divider()
+            Row("power", "退出 NotchPilot") { Text("⌘ Q").foregroundStyle(palette.secondary) }
         }
     }
 
@@ -409,7 +410,7 @@ struct ManagerView: View {
             Row("keyboard", "全局快捷键") { Text(model.keyConflict ? "注册失败" : model.prefs.hotkey.rawValue) }
         }
         GroupBoxView("近 24 小时日志") {
-            if model.prefs.agents.isEmpty { Text("暂无账号").foregroundStyle(.secondary).frame(height: 46) }
+            if model.prefs.agents.isEmpty { Text("暂无账号").foregroundStyle(palette.secondary).frame(height: 46) }
             ForEach(model.prefs.agents) { agent in
                 if agent.id != model.prefs.agents.first?.id { Divider() }
                 let url = agent.logs()
@@ -447,7 +448,7 @@ struct ManagerView: View {
         VStack(spacing: 8) {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 72, height: 72)
             Text("NotchPilot").font(.system(size: 23, weight: .bold, design: .rounded))
-            Text("v" + version).foregroundStyle(.secondary)
+            Text("v" + version).foregroundStyle(palette.secondary)
         }.frame(maxWidth: .infinity).padding(.vertical, 8)
         GroupBoxView {
             Row("arrow.triangle.2.circlepath", updates.waitingForApproval ? "等待审批结束后重启" : "软件更新",
@@ -464,7 +465,7 @@ struct ManagerView: View {
             Row("tag", "版本记录") { Link("GitHub Releases ↗", destination: UpdateController.history) }
         }
         GroupBoxView {
-            Row("book", "使用说明") { Button("查看") { showingHelp = true } }
+            Row("book", "使用说明") { Button("查看") { model.showingHelp = true } }
             Divider()
             Row("folder", "应用位置") { Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) } }
             Divider()
@@ -480,31 +481,37 @@ struct ManagerView: View {
                 }.fixedSize()
             }
         }
-        Text("© 2026 NotchPilot contributors").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+        Text("© 2026 NotchPilot contributors").font(.caption).foregroundStyle(palette.secondary).frame(maxWidth: .infinity)
+    }
+}
+
+struct GroupSurface: View {
+    @Environment(\.palette) private var palette
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.displayScale) private var scale
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let strong = palette.highContrast || contrast == .increased
+        shape.fill(palette.group)
+            .overlay(shape.strokeBorder(strong ? palette.secondary : palette.separator, lineWidth: strong ? 1 : 1 / scale))
     }
 }
 
 struct GroupBoxView<Content: View>: View {
     let title: String
     let content: Content
-    @Environment(\.palette) private var palette
-    @Environment(\.frost) private var frost
     init(_ title: String = "", @ViewBuilder content: () -> Content) {
         self.title = title
         self.content = content()
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if !title.isEmpty { Text(title).font(.system(size: 13, weight: .semibold)).padding(.leading, 3) }
+            if !title.isEmpty {
+                Text(title).font(.headline).padding(.leading, 2).accessibilityAddTraits(.isHeader)
+            }
             VStack(spacing: 0) { content }.padding(.horizontal, 15)
-                .background {
-                    if let frost {
-                        frost.card(radius: 14)
-                    } else {
-                        RoundedRectangle(cornerRadius: 14).fill(palette.fg.opacity(0.04))
-                            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.065)))
-                    }
-                }
+                .background { GroupSurface() }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -512,6 +519,7 @@ struct GroupBoxView<Content: View>: View {
 struct Row<Content: View>: View {
     let icon: String
     let title: String
+    @Environment(\.palette) private var palette
     let subtitle: String
     let content: Content
     init(_ icon: String, _ title: String, _ subtitle: String = "", @ViewBuilder content: () -> Content) {
@@ -522,14 +530,15 @@ struct Row<Content: View>: View {
     }
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: icon).font(.system(size: 14)).frame(width: 19)
+            Image(systemName: icon).font(.system(size: 14)).foregroundStyle(palette.secondary)
+                .frame(width: 20).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
-                if !subtitle.isEmpty { Text(subtitle).font(.caption).foregroundStyle(.secondary) }
+                if !subtitle.isEmpty { Text(subtitle).font(.callout).foregroundStyle(palette.secondary).fixedSize(horizontal: false, vertical: true) }
             }
             Spacer()
             content
-        }.frame(minHeight: subtitle.isEmpty ? 46 : 61)
+        }.frame(minHeight: subtitle.isEmpty ? 44 : 58)
     }
 }
 

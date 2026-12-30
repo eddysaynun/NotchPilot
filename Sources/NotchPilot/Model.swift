@@ -13,6 +13,9 @@ final class Model: ObservableObject {
     @Published var section = SectionID.sessions {
         didSet { if section == .integrations && oldValue != section { discoverAccounts() } }
     }
+    @Published var showingHelp = false
+    @Published var showingHistory = false
+    @Published var focusSearch = false
     @Published var candidates: [Agent] = []
     @Published var sessions: [Session] = [] {
         didSet {
@@ -108,7 +111,10 @@ final class Model: ObservableObject {
         }
         let content: CGFloat
         switch page {
-        case .list: content = PanelMetrics.filters + max(80, CGFloat(min(prefs.rows, filtered.count)) * PanelMetrics.row) + PanelMetrics.bottom
+        case .list:
+            let rows = CGFloat(min(prefs.rows, filtered.count))
+            let height = rows * PanelMetrics.rowHeight(privateMode: hiddenText)
+            content = PanelMetrics.filters + (rows == 0 ? 80 : height) + PanelMetrics.bottom
         case .details: content = 322
         case .approvals: content = 365
         case .quota: content = min(460, max(175, CGFloat(usage.map { $0.limits.count }.reduce(0,+)) * 65 + CGFloat(usage.count * 30))) + 60

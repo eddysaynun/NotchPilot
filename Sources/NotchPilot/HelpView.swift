@@ -6,6 +6,7 @@ struct HelpView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var selection = topics[0].id
+    @FocusState private var searching: Bool
 
     private struct Topic: Identifiable {
         let id: String
@@ -29,14 +30,15 @@ struct HelpView: View {
         ]),
         Topic("筛选工作台", "line.3.horizontal.decrease.circle", .sessions, [
             "按 ⌘F 搜索标题、提示词、最近回复、项目路径、账号、模型或会话 ID。用空格分隔关键词，按 ⌘R 刷新。",
-            "点顶部数字筛选状态，点活动图中的柱子筛选时段。再点一次取消该条件。组合筛选时，点会话数旁的 × 全部清除。",
+            "点数字筛选状态。在活动图上点选或拖动可选择时段。也可从图表右上角选时段，或在图表上用左右方向键切换。点筛选栏最右侧的回转箭头清除全部条件。",
             "点击「最后活动」，依次切换到最近优先、最早优先和默认排序。排序会保存在本机。",
             "可以同时选择账号和状态。「活跃会话」包括进行中和待回复。待审批请求通过「待审批」单独打开。"
         ]),
         Topic("关注与详情", "star", .sessions, [
             "点会话左侧的星标，或右键选择「关注会话」。默认先显示待回复，再显示已关注的会话。",
             "点表头的星标只看已关注会话。关注会保存在本机，列表仍只显示近 24 小时有日志的会话。",
-            "点行末的信息按钮查看详情。在「复制」菜单中选择提示词、回复节选、项目路径或会话 ID。"
+            "点行末的信息按钮查看详情。在「复制」菜单中选择提示词、回复节选、项目路径或会话 ID。",
+            "在搜索框中按回车进入列表。上下方向键选择会话，按空格键查看详情，按回车打开会话。"
         ]),
         Topic("接入 Agent", "point.3.connected.trianglepath.dotted", .integrations, [
             "在「接入」的「本机发现」中找到客户端，点击「添加」。如果没有列出，点「添加 Agent」选择配置目录。",
@@ -51,7 +53,7 @@ struct HelpView: View {
         Topic("周期与预警", "clock", .usage, [
             "顶栏默认显示已用比例最高的有效周期。在「用量」可改为优先显示 5 小时或 7 天。重置后缺少新数据的周期显示「待同步」。",
             "点击账号旁的图钉让顶栏优先显示该账号，再点一次恢复自动选择。",
-            "默认已用 95% 时变色。三角标记表示同一账号的其他周期达到预警值，橙色 +N 表示其他账号达到预警值。可调整或关闭预警。"
+            "默认在用量达到 95% 时显示警告三角。橙色百分比表示当前周期超限，橙色 +N 表示其他账号触发预警。点开额度可查看具体周期。"
         ]),
         Topic("处理审批", "checkmark.circle", .integrations, [
             "在「接入」里开启 Codex 或 Claude Code 的「审批」。应用会先备份配置。请避免同时启用其他审批工具。",
@@ -72,9 +74,14 @@ struct HelpView: View {
         ]),
         Topic("选择提示音", "speaker.wave.2", .sound, [
             "打开「提醒音」，或点击刘海面板的扬声器。点音效名称展开列表，点播放图标试听，点名称选用。试听不需要开启提醒音。",
-            "每个事件可跟随默认、单独选音或静音。「使用推荐搭配」为五类事件分配不同的声音。只将事件设为静音仍会显示通知。",
+            "每个事件可跟随默认、单独选音或静音。在「批量设置」里点「使用推荐搭配」，为五类事件分配不同的声音。可立即撤销。只将事件设为静音仍会显示通知。",
             "点击「打开声音文件夹」，将最长 10 秒、最大 8 MB 的 WAV、AIFF、CAF、MP3 或 M4A 音频放入 ~/Library/Sounds。切回应用，在「我的音效」里选用。",
             "如果已选文件被移走，实际提醒会暂用 Pop。放回同名文件即可恢复。"
+        ]),
+        Topic("切换主题", "circle.lefthalf.filled", .theme, [
+            "工作台跟随系统外观。点选主题后，可分别编辑浅色和深色配色。切换主题会保留自定义颜色。",
+            "在 macOS 26 及后续版本中，NotchPilot 主题的工作台筛选栏、刘海筛选栏和详情工具栏使用 Liquid Glass（液态玻璃）。",
+            "开启高对比度或系统的「降低透明度」，这些控件会改用不透明背景。"
         ]),
         Topic("隐藏会话内容", "eye.slash", .general, [
             "共享屏幕前，右键菜单栏图标或在「通用」里开启「隐藏会话内容」。标题、项目和正文会隐藏，工作台清空搜索词，之后只匹配账号。",
@@ -108,49 +115,47 @@ struct HelpView: View {
             HStack(spacing: 12) {
                 Text("使用说明").font(.headline)
                 Spacer()
-                HStack {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("搜索使用说明", text: $query,
-                              prompt: Text("搜索使用说明").foregroundColor(palette.fg.opacity(0.62)))
-                        .textFieldStyle(.plain)
+                HStack(spacing: 5) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(palette.secondary).accessibilityHidden(true)
+                    SearchInput(prompt: "搜索使用说明", text: $query, focus: $searching)
+                        .onExitCommand {
+                            if query.isEmpty { dismiss() } else { query = "" }
+                        }
                     if !query.isEmpty {
-                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                            .buttonStyle(.plain).accessibilityLabel("清空搜索")
+                        Button { query = "" } label: {
+                            Image(systemName: "xmark.circle.fill").frame(width: 24, height: 26)
+                        }.buttonStyle(.plain).accessibilityLabel("清空搜索")
                     }
-                }.padding(7).frame(width: 198).background(palette.fg.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                }.padding(.horizontal, 9).frame(width: 218, height: 30)
+                    .background(palette.group, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 8).strokeBorder(
+                            searching ? Color(nsColor: .keyboardFocusIndicatorColor) : palette.separator,
+                            lineWidth: searching ? 2 : 1)
+                            .allowsHitTesting(false)
+                    }
                 Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
             }.padding(.horizontal, 20).frame(height: 60)
             Divider()
             if let selected {
                 HStack(spacing: 0) {
-                    ScrollView {
-                        VStack(spacing: 3) {
-                            ForEach(matches) { topic in
-                                Button { selection = topic.id } label: {
-                                    HStack(spacing: 9) {
-                                        Image(systemName: topic.symbol).frame(width: 18)
-                                        Text(topic.id)
-                                        Spacer()
-                                    }.padding(.horizontal, 10).frame(height: 35)
-                                        .background(palette.accent.opacity(topic.id == selected.id ? 0.11 : 0),
-                                                    in: RoundedRectangle(cornerRadius: 8))
-                                        .contentShape(Rectangle())
-                                }.buttonStyle(.plain)
-                            }
-                        }.padding(12)
-                    }.scrollBounceBehavior(.basedOnSize).frame(width: 174)
+                    List(selection: Binding<String?>(get: { selected.id }, set: {
+                        if let id = $0 { selection = id }
+                    })) {
+                        ForEach(matches) { topic in
+                            Label(topic.id, systemImage: topic.symbol).tag(topic.id)
+                                .frame(minHeight: 26)
+                        }
+                    }.listStyle(.sidebar).frame(width: 172)
+                        .accessibilityLabel("帮助主题")
                     Divider()
                     VStack(alignment: .leading, spacing: 18) {
-                        Text(selected.id).font(.system(size: 19, weight: .semibold))
+                        Text(selected.id).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
                         ScrollView {
-                            VStack(alignment: .leading, spacing: 16) {
-                                ForEach(selected.steps.indices, id: \.self) { index in
-                                    HStack(alignment: .top, spacing: 10) {
-                                        Text(String(index + 1)).font(.system(size: 11, weight: .semibold))
-                                            .frame(width: 19, height: 19).background(palette.fg.opacity(0.08), in: Circle())
-                                        Text(selected.steps[index]).lineSpacing(4).textSelection(.enabled)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                    }
+                            VStack(alignment: .leading, spacing: 14) {
+                                ForEach(selected.steps, id: \.self) { step in
+                                    Text(step).lineSpacing(4).textSelection(.enabled)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
                                 }
                             }
                         }.id(selected.id).scrollBounceBehavior(.basedOnSize)
@@ -159,7 +164,8 @@ struct HelpView: View {
                             navigate(selected.destination)
                         } label: {
                             Label("前往「" + selected.destination.rawValue + "」", systemImage: "arrow.right.circle")
-                        }.buttonStyle(.plain).foregroundStyle(palette.accent)
+                                .padding(.horizontal, 6).frame(minHeight: 28).contentShape(Rectangle())
+                        }.buttonStyle(HighlightButtonStyle()).foregroundStyle(palette.accent)
                     }.padding(24)
                 }
             } else {
@@ -167,6 +173,6 @@ struct HelpView: View {
             }
         }
         .frame(width: 640, height: 424)
-        .foregroundStyle(palette.fg).background(palette.bg).tint(palette.accent)
+        .foregroundStyle(palette.fg).background(palette.bg)
     }
 }

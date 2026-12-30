@@ -29,6 +29,7 @@ private extension PilotTone {
 struct SoundSettings: View {
     @ObservedObject var model: Model
     @State private var files = [String]()
+    @State private var previousTones: EventSounds?
     @State private var error: String?
 
     var body: some View {
@@ -44,30 +45,51 @@ struct SoundSettings: View {
                 SoundPicker(model: model, title: "默认音效", files: files, selection: $model.prefs.chime)
             }
         }
-        GroupBoxView("事件音效") {
-            ForEach(AlertEvent.allCases, id: \.self) { event in
-                if event != AlertEvent.allCases.first { Divider() }
-                Row(event.label.icon, event.label.title) {
-                    SoundPicker(model: model, title: event.label.title, files: files, allowsDefault: true,
-                                selection: $model.prefs.tones[event])
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("事件音效").font(.headline).accessibilityAddTraits(.isHeader)
+                Spacer()
+                if let previousTones {
+                    Button("撤销") {
+                        model.prefs.tones = previousTones
+                        self.previousTones = nil
+                    }.help("撤销上一次批量更改")
+                }
+                Menu("批量设置") {
+                    Button("使用推荐搭配") { apply(.distinct) }
+                        .disabled(model.prefs.tones == .distinct)
+                    Button("全部跟随默认") { apply(EventSounds()) }
+                        .disabled(model.prefs.tones == EventSounds())
+                }.fixedSize()
+            }.padding(.horizontal, 2)
+            GroupBoxView {
+                ForEach(AlertEvent.allCases, id: \.self) { event in
+                    if event != AlertEvent.allCases.first { Divider() }
+                    Row(event.label.icon, event.label.title) {
+                        SoundPicker(model: model, title: event.label.title, files: files, allowsDefault: true,
+                                    selection: Binding(get: { model.prefs.tones[event] }, set: {
+                                        previousTones = nil
+                                        model.prefs.tones[event] = $0
+                                    }))
+                    }
                 }
             }
         }
-        HStack {
-            Button("使用推荐搭配") { model.prefs.tones = .distinct }
-                .disabled(model.prefs.tones == .distinct)
-            Button("全部跟随默认") { model.prefs.tones = EventSounds() }
-                .disabled(model.prefs.tones == EventSounds())
-            Spacer()
-            Button("打开声音文件夹…", action: openFolder)
-                .help("将 10 秒以内、最大 8 MB 的短音频放入 ~/Library/Sounds")
-        }.controlSize(.regular)
+        Button(action: openFolder) {
+            Label("打开声音文件夹…", systemImage: "folder")
+        }.help("将 10 秒以内、最大 8 MB 的短音频放入 ~/Library/Sounds")
             .onAppear(perform: refresh)
             .onDisappear { model.player.stopPreview() }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
             .alert("音效不可用", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
                 Button("好") {}
             } message: { Text(error ?? "") }
+    }
+
+    private func apply(_ tones: EventSounds) {
+        model.player.stopPreview()
+        previousTones = model.prefs.tones
+        model.prefs.tones = tones
     }
 
     private func refresh() {
@@ -121,10 +143,11 @@ private struct SoundPicker: View {
                     Text(verbatim: label).lineLimit(1).truncationMode(.middle)
                     Spacer()
                     Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .medium))
-                }.padding(.horizontal, 9).frame(width: 148, height: 25)
-                    .background(palette.fg.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                }.padding(.horizontal, 10).frame(width: 154, height: 28)
+                    .background(palette.fg.opacity(0.07), in: RoundedRectangle(cornerRadius: 7))
                     .contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel(title).accessibilityValue(label)
+            }.buttonStyle(HighlightButtonStyle()).accessibilityLabel(title).accessibilityValue(label)
+                .help(label)
                 .popover(isPresented: $choosing, arrowEdge: .leading) {
                     SoundChooser(model: model, files: files, allowsDefault: allowsDefault, selection: $selection)
                 }
@@ -149,16 +172,21 @@ struct SoundChooser: View {
     static let failure = "请检查音频文件和输出设备。个人音效最长 10 秒，最大 8 MB。"
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                if allowsDefault { grid(SoundChoice.overrides) }
-                section("NotchPilot", SoundChoice.builtIn)
-                if !files.isEmpty { section("我的音效", files.map(SoundChoice.personal)) }
-                section("系统音效", SoundChoice.system)
-            }.padding(12)
-        }.scrollBounceBehavior(.basedOnSize)
-            .frame(width: 388, height: min(480, 402 + (allowsDefault ? 44 : 0) + (files.isEmpty ? 0 : 78)))
-            .font(.system(size: 13, design: model.prefs.theme.type.design))
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if allowsDefault { grid(SoundChoice.overrides) }
+                    section("NotchPilot", SoundChoice.builtIn)
+                    if !files.isEmpty { section("我的音效", files.map(SoundChoice.personal)) }
+                    section("系统音效", SoundChoice.system)
+                }.padding(12)
+            }.scrollBounceBehavior(.basedOnSize)
+                .onAppear {
+                    if !files.isEmpty { proxy.scrollTo(selection, anchor: .center) }
+                }
+        }
+            .frame(width: 388, height: min(480, 410 + (allowsDefault ? 44 : 0) + (files.isEmpty ? 0 : 78)))
+            .font(.system(.body, design: model.prefs.theme.type.design))
             .foregroundStyle(palette.fg).background(palette.bg)
             .onDisappear { model.player.stopPreview() }
             .alert("音效不可用", isPresented: $failed) { Button("好") {} } message: { Text(Self.failure) }
@@ -166,7 +194,8 @@ struct SoundChooser: View {
 
     private func section(_ name: String, _ choices: [SoundChoice]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(name).font(.caption.weight(.medium)).foregroundStyle(.secondary).padding(.leading, 7)
+            Text(name).font(.callout.weight(.semibold)).foregroundStyle(palette.secondary)
+                .padding(.leading, 7).accessibilityAddTraits(.isHeader)
             grid(choices)
         }
     }
@@ -187,10 +216,11 @@ struct SoundChooser: View {
                         HStack(spacing: 5) {
                             Image(systemName: "checkmark").font(.system(size: 10, weight: .bold))
                                 .foregroundStyle(palette.accent).opacity(selected ? 1 : 0)
-                            Text(verbatim: choice.title).lineLimit(1).truncationMode(.middle)
+                            Text(verbatim: choice.title).fontWeight(selected ? .semibold : .regular)
+                                .lineLimit(1).truncationMode(.middle)
                             Spacer(minLength: 0)
                         }.frame(height: 30).contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+                    }.buttonStyle(.plain).accessibilityLabel(choice.title).accessibilityAddTraits(selected ? .isSelected : [])
                         .help(choice.title)
                     if choice.id != EventSounds.silent {
                         AuditionButton(player: model.player,
@@ -200,7 +230,7 @@ struct SoundChooser: View {
                 }.padding(.horizontal, 7)
                     .background(palette.accent.opacity(selected ? 0.13 : hovered == choice.id ? 0.07 : 0),
                                 in: RoundedRectangle(cornerRadius: 7))
-                    .onHover { hovered = $0 ? choice.id : nil }
+                    .onHover { hovered = $0 ? choice.id : nil }.id(choice.id)
             }
         }
     }
@@ -213,6 +243,7 @@ private struct AuditionButton: View {
     let volume: Double
     let failure: () -> Void
     @State private var id = UUID()
+    @Environment(\.palette) private var palette
 
     var body: some View {
         let silent = name == EventSounds.silent
@@ -223,7 +254,9 @@ private struct AuditionButton: View {
             else if !player.play(name, volume: volume, source: .preview(id)) { failure() }
         } label: {
             Image(systemName: silent ? "speaker.slash" : playing ? "stop.circle.fill" : "play.circle")
-                .font(.system(size: 16)).frame(width: 24, height: 26).contentShape(Rectangle())
-        }.buttonStyle(.plain).disabled(silent || volume == 0).accessibilityLabel(label).help(label)
+                .font(.system(size: 16)).foregroundStyle(playing ? palette.accent : palette.fg)
+                .frame(width: 28, height: 28).contentShape(Rectangle())
+        }.buttonStyle(HighlightButtonStyle()).disabled(silent || volume == 0)
+            .accessibilityLabel(label).help(label)
     }
 }

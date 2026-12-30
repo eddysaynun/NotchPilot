@@ -44,6 +44,7 @@ struct SessionCopyActions: View {
 struct SessionStar: View {
     @ObservedObject var model: Model
     let session: Session
+    @Environment(\.palette) private var palette
 
     var body: some View {
         let starred = model.prefs.stars.contains(session)
@@ -52,24 +53,25 @@ struct SessionStar: View {
             model.prefs.stars.toggle(session)
         } label: {
             Image(systemName: starred ? "star.fill" : "star")
-                .foregroundStyle(starred ? Color.orange : .secondary.opacity(0.68))
-                .frame(width: 24, height: 26).contentShape(Rectangle())
-        }.buttonStyle(.plain).help(label).accessibilityLabel(label)
+                .foregroundStyle(starred ? palette.warning : palette.secondary)
+                .frame(width: 28, height: 28).contentShape(Rectangle())
+        }.buttonStyle(HighlightButtonStyle()).help(label).accessibilityLabel(label)
     }
 }
 
 struct SessionMute: View {
     @ObservedObject var model: Model
     let session: Session
+    @Environment(\.palette) private var palette
 
     var body: some View {
         let muted = model.prefs.muted.contains(session)
         let label = muted ? "恢复会话通知" : "静音此会话"
         Button { model.prefs.muted.toggle(session) } label: {
             Image(systemName: muted ? "bell.slash.fill" : "bell")
-                .foregroundStyle(muted ? Color.orange : .secondary)
-                .frame(width: 24, height: 26).contentShape(Rectangle())
-        }.buttonStyle(.plain).help(label).accessibilityLabel(label)
+                .foregroundStyle(muted ? palette.warning : palette.secondary)
+                .frame(width: 28, height: 28).contentShape(Rectangle())
+        }.buttonStyle(HighlightButtonStyle()).help(label).accessibilityLabel(label)
     }
 }
 
@@ -87,7 +89,7 @@ struct SessionInspector: View {
                     SessionStar(model: model, session: s)
                     SessionMute(model: model, session: s)
                     Text(model.hiddenText ? "会话 " + s.privateLabel : s.displayTitle)
-                        .font(.system(size: 17, weight: .semibold)).lineLimit(1)
+                        .font(.title3.weight(.semibold)).lineLimit(1).accessibilityAddTraits(.isHeader)
                 }
                 Spacer()
                 Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -97,36 +99,36 @@ struct SessionInspector: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         if model.hiddenText {
-                            Label("隐私模式已开启", systemImage: "eye.slash").foregroundStyle(.secondary)
+                            Label("隐私模式已开启", systemImage: "eye.slash").foregroundStyle(palette.secondary)
                         } else {
                             if !s.prompt.isEmpty { excerpt("提示词", s.prompt) }
                             if !s.reply.isEmpty { excerpt("最近回复", s.reply) }
                             if s.phase.live && !s.activity.isEmpty { excerpt("当前活动", s.activity) }
                             if s.prompt.isEmpty && s.reply.isEmpty && (!s.phase.live || s.activity.isEmpty) {
-                                Text("暂无消息内容").foregroundStyle(.secondary)
+                                Text("暂无消息内容").foregroundStyle(palette.secondary)
                             }
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(16).textSelection(.enabled)
-                }.frame(maxHeight: .infinity).background(palette.fg.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+                }.frame(maxHeight: .infinity).background { GroupSurface() }
                 HStack(spacing: 12) {
                     if !model.hiddenText {
                         Menu("复制") { SessionCopyActions(model: model, session: s) }.fixedSize()
                     }
                     Text("最后活动 " + s.updated.formatted(date: .abbreviated, time: .standard))
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(palette.secondary)
                     Spacer()
                     Button {
                         dismiss()
                         model.jump(s)
                     } label: {
                         Label(s.openLabel, systemImage: "arrow.up.right")
-                    }
+                    }.buttonStyle(.borderedProminent)
                 }
             } else {
                 ContentUnavailableView("会话已移出列表", systemImage: "rectangle.stack")
             }
         }.padding(22).frame(width: 564, height: 422)
-            .background(palette.bg).foregroundStyle(palette.fg).tint(palette.accent)
+            .background(palette.bg).foregroundStyle(palette.fg)
             .controlSize(.regular)
     }
 
@@ -134,9 +136,9 @@ struct SessionInspector: View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 12) {
                 Label(s.phase.rawValue, systemImage: s.phase.icon).fixedSize()
-                    .foregroundStyle(s.phase == .failed ? Color.red : s.phase == .waiting ? .orange : palette.accent)
+                    .foregroundStyle(palette.status(s.phase))
                 Text(s.agent.name)
-                if !s.model.isEmpty { Text(s.model).foregroundStyle(.secondary) }
+                if !s.model.isEmpty { Text(s.model).foregroundStyle(palette.secondary) }
                 Spacer()
                 if let ratio = s.context {
                     Ring(tint: palette.accent, value: ratio).frame(width: 13, height: 13)
@@ -146,14 +148,16 @@ struct SessionInspector: View {
             if !model.hiddenText && !s.cwd.isEmpty {
                 Button { model.revealProject(s) } label: {
                     Label(s.cwd, systemImage: "folder").lineLimit(1).truncationMode(.middle)
-                }.buttonStyle(.plain).foregroundStyle(.secondary).help("在访达中打开")
+                        .frame(minHeight: 28).contentShape(Rectangle())
+                }.buttonStyle(HighlightButtonStyle()).foregroundStyle(palette.accent)
+                    .accessibilityHint("在访达中打开").help(s.cwd)
             }
-        }.font(.system(size: 12))
+        }.font(.callout)
     }
 
     private func excerpt(_ title: String, _ text: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(title).font(.callout.weight(.medium)).foregroundStyle(palette.secondary).accessibilityAddTraits(.isHeader)
             Text(verbatim: text).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
         }
     }

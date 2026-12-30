@@ -3,24 +3,7 @@ import SwiftUI
 import PilotCore
 
 // Reproducible screenshots with synthetic content only.
-@MainActor func preview(_ folder: URL) throws {
-    func capture<Content: View>(_ name: String, _ content: Content, size: CGSize? = nil, dark: Bool? = nil) throws {
-        let view = NSHostingView(rootView: content)
-        let frame = NSRect(origin: .zero, size: size ?? view.fittingSize)
-        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        if let dark { window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua) }
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        view.sizingOptions = []
-        window.contentView = view
-        window.displayIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-        view.layoutSubtreeIfNeeded()
-        let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
-        view.cacheDisplay(in: view.bounds, to: bitmap)
-        try bitmap.representation(using: .png, properties: [:])!.write(to: folder.appendingPathComponent(name + ".png"))
-    }
-
+@MainActor func previewFixture() throws -> (Model, Approval) {
     let model = Model(prefs: Preferences(), preview: true)
     model.ready = true
     model.bar = 32
@@ -57,6 +40,47 @@ import PilotCore
     let test: JSON = ["hook_event_name": "PermissionRequest", "tool_name": "Bash", "cwd": "/Projects/Atlas",
                       "tool_input": ["command": "swift build", "description": "构建应用"]]
     let approval = Approval(agent: .codex, bytes: try JSONSerialization.data(withJSONObject: test))!
+    return (model, approval)
+}
+
+// The optional development renderer includes effects composited by WindowServer.
+// The distributed app only has an in-memory renderer and needs no screen access.
+typealias PreviewRenderer = @MainActor (NSViewController, CGSize, Bool?, Bool, URL) throws -> Void
+
+@MainActor func preview(_ folder: URL, renderer: PreviewRenderer? = nil) throws {
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+    func capture<Content: View>(_ name: String, _ content: Content, size: CGSize? = nil, dark: Bool? = nil) throws {
+        let output = folder.appendingPathComponent(name + ".png")
+        if let renderer {
+            let host = NSHostingController(rootView: content)
+            let bounds = size ?? host.view.fittingSize
+            host.sizingOptions = []
+            try renderer(host, bounds, dark, content is ManagerView, output)
+            return
+        }
+        let view = NSHostingView(rootView: content)
+        let frame = NSRect(origin: .zero, size: size ?? view.fittingSize)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        if let dark { window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua) }
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        view.sizingOptions = []
+        window.contentView = view
+        window.displayIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        view.layoutSubtreeIfNeeded()
+        guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: output.path])
+        }
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        guard let png = bitmap.representation(using: .png, properties: [:]) else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: output.path])
+        }
+        try png.write(to: output, options: .atomic)
+    }
+
+    let (model, approval) = try previewFixture()
     for name in ["compact", "notice", "list", "detail", "quota", "approval"] {
         model.expanded = name != "compact" && name != "notice"
         model.toast = name == "notice" ? model.sessions[3] : nil
@@ -66,31 +90,48 @@ import PilotCore
         try capture(name, PanelView(model: model), size: model.size)
     }
 
+    let question: JSON = [
+        "hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion",
+        "cwd": "/Projects/" + String(repeating: "Workspace/", count: 10) + "Atlas",
+        "tool_input": ["questions": [["question": "导出文件需要包含哪些数据？", "multiSelect": true,
+                                    "options": [["label": "本月账单", "description": "包含所有已结算的账单。"],
+                                                ["label": "使用记录", "description": "按项目汇总。"]]]]]
+    ]
+    if let request = Approval(agent: .claude, bytes: try JSONSerialization.data(withJSONObject: question)) {
+        model.requests = [request]
+        try capture("question", PanelView(model: model), size: model.size)
+    }
     model.requests = []
+    model.sessions[1].phase = .waiting
+    model.sessions[1].activity = "等待回答"
     model.bridgeReady = true
     model.logHealth = [
         Agent.codex.id: LogHealth(files: 2),
         Agent.second.id: LogHealth(files: 3, duplicates: 1),
         Agent.claude.id: LogHealth(files: 1, skipped: 2)
     ]
-    let light = model.prefs.theme.effective(false)
+    let light = model.prefs.theme.interface(false)
     try capture("help", HelpView { _ in }.environment(\.palette, light), dark: false)
     for section in SectionID.allCases {
         model.section = section
-        try capture("\(section)", ManagerView(model: model), size: CGSize(width: 840, height: 660))
+        try capture("\(section)", ManagerView(model: model), size: CGSize(width: 960, height: 680), dark: false)
+        if [.sessions, .usage, .sound, .theme].contains(section) {
+            try capture("\(section)-dark", ManagerView(model: model), size: CGSize(width: 960, height: 680), dark: true)
+        }
     }
 
     model.section = .sessions
     model.requests = [approval]
-    model.sessions[1].phase = .waiting
-    model.sessions[1].activity = "等待回答"
     model.sessions[2].title = String(repeating: "处理超长标题和路径", count: 15)
     try capture("sessions-small", ManagerView(model: model), size: CGSize(width: 740, height: 560), dark: false)
+    model.prefs.theme.contrast = true
+    try capture("sessions-contrast", ManagerView(model: model), size: CGSize(width: 740, height: 560), dark: true)
+    model.prefs.theme.contrast = false
     var query = SessionQuery()
     query.text = "检查"
     model.prefs.sessionOrder = .newest
     try capture("search", SessionsView(model: model, query: .constant(query))
-        .environment(\.palette, light).environment(\.frost, model.prefs.theme.frost(false))
+        .environment(\.palette, light)
         .background(light.bg), size: CGSize(width: 740, height: 495), dark: false)
     model.section = .sound
     model.prefs.sound = true
@@ -112,6 +153,8 @@ import PilotCore
     try capture("notifications-full", ManagerView(model: model), size: CGSize(width: 800, height: 740), dark: false)
     try capture("list-paused", PanelView(model: model), size: model.size)
     model.pauseEnd = nil
+    model.prefs.quietHours.end = model.prefs.quietHours.start
+    try capture("notifications-invalid", ManagerView(model: model), size: CGSize(width: 740, height: 560), dark: false)
     model.requests = []
     model.prefs.quotaAccountID = Agent.codex.id
     model.prefs.quotas.window = .fiveHours
@@ -130,4 +173,11 @@ import PilotCore
     try capture("inspector-private", SessionInspector(model: model, id: id).environment(\.palette, light), dark: false)
     model.page = .list
     try capture("list-private", PanelView(model: model), size: model.size)
+    model.section = .sessions
+    try capture("sessions-private", ManagerView(model: model), size: CGSize(width: 740, height: 560), dark: true)
+    model.requests = []
+    model.sessions = []
+    try capture("sessions-empty", ManagerView(model: model), size: CGSize(width: 740, height: 560), dark: false)
+    model.ready = false
+    try capture("sessions-loading", ManagerView(model: model), size: CGSize(width: 740, height: 560), dark: false)
 }

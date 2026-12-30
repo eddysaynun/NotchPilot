@@ -1,4 +1,4 @@
-.PHONY: build install test dmg release-check release update test-updates publish
+.PHONY: build install test test-interface previews dmg release-check release update test-updates publish
 
 build:
 	./scripts/build.sh
@@ -6,7 +6,13 @@ build:
 install: test
 	./scripts/build.sh --install
 
-test:
+test-interface:
+	./scripts/test-interface.sh
+
+previews:
+	./scripts/test-interface.sh --render .build/previews
+
+test: test-interface
 	python3 -B -m unittest discover -s Tests/Release
 	swift build -c release --product PilotChecks
 	codesign --force --sign - .build/release/PilotChecks

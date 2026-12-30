@@ -7,7 +7,7 @@ struct PageBar: View {
     var body: some View {
         HStack(spacing: 7) {
             TinyButton(icon: "chevron.left", name: "返回") { model.show(.list) }
-            Text(title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+            Text(title).font(.system(size: 14, weight: .semibold)).lineLimit(1).help(title)
             Spacer()
         }.frame(height: 42)
     }
@@ -45,6 +45,7 @@ struct QuotaView: View {
 struct Detail: View {
     @ObservedObject var model: Model
     let id: String
+    @Environment(\.palette) private var palette
     var body: some View {
         if let s = model.sessions.first(where: { $0.id == id }) {
             VStack(alignment: .leading, spacing: 0) {
@@ -60,39 +61,39 @@ struct Detail: View {
                 }.font(.system(size: 12)).padding(.horizontal, 8).frame(height: 29)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 9) {
-                        Label(s.phase.rawValue, systemImage: s.phase.icon).foregroundStyle(s.phase.color)
+                        Label(s.phase.rawValue, systemImage: s.phase.icon).foregroundStyle(palette.status(s.phase))
                         if model.hiddenText { Text("隐私模式已开启").foregroundStyle(soft) }
                         else {
                             if !s.prompt.isEmpty { Text(s.prompt).foregroundStyle(soft) }
                             Text(verbatim: s.reply.isEmpty ? s.activity : s.reply).lineSpacing(3)
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled).padding(12)
-                }.background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 12)).padding(.top, 7)
-                HStack(spacing: 10) {
-                    let starred = model.prefs.stars.contains(s)
-                    TinyButton(icon: starred ? "star.fill" : "star", name: starred ? "取消关注" : "关注会话",
-                               tint: starred ? amber : soft) { model.prefs.stars.toggle(s) }
-                    SessionMute(model: model, session: s)
-                    if !model.hiddenText {
-                        TinyButton(icon: "folder", name: "在访达中打开") {
-                            model.revealProject(s)
-                        }.disabled(s.cwd.isEmpty)
-                        Menu {
-                            SessionCopyActions(model: model, session: s)
-                        } label: {
-                            Image(systemName: "doc.on.doc").foregroundStyle(soft)
-                                .frame(width: 26, height: 25).contentShape(Rectangle())
-                        }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-                            .help("复制").accessibilityLabel("复制")
-                    }
+                }.background { GroupSurface() }.padding(.top, 7)
+                HStack(spacing: 12) {
+                    HStack(spacing: 6) {
+                        SessionStar(model: model, session: s)
+                        SessionMute(model: model, session: s)
+                        if !model.hiddenText {
+                            TinyButton(icon: "folder", name: "在访达中打开") {
+                                model.revealProject(s)
+                            }.disabled(s.cwd.isEmpty)
+                            Menu {
+                                SessionCopyActions(model: model, session: s)
+                            } label: {
+                                Image(systemName: "doc.on.doc").foregroundStyle(palette.secondary)
+                                    .frame(width: 28, height: 28).contentShape(Rectangle())
+                            }.menuStyle(.button).buttonStyle(HighlightButtonStyle()).menuIndicator(.hidden)
+                                .help("复制").accessibilityLabel("复制")
+                        }
+                    }.padding(.horizontal, 6).padding(.vertical, 3).controlSurface(model.prefs.theme)
                     Spacer()
                     TimelineView(.periodic(from: .now, by: 30)) { clock in
                         Text(age(s.updated, now: clock.date)).font(.caption).foregroundStyle(soft)
                     }
                     Button { model.jump(s) } label: {
                         Label(s.openLabel, systemImage: "arrow.up.right")
-                            .font(.system(size: 12, weight: .semibold)).padding(.horizontal, 12).frame(height: 29)
-                            .background(model.prefs.theme.signal, in: Capsule()).foregroundStyle(.black)
+                            .font(.body.weight(.semibold))
+                            .panelAction(tint: palette.accent)
                     }
                 }.frame(height: 58)
             }
@@ -103,6 +104,7 @@ struct Detail: View {
 struct ApprovalView: View {
     @ObservedObject var model: Model
     let request: Approval
+    @Environment(\.palette) private var palette
     @State private var answers = [String: [String]]()
     @State private var custom = [String: String]()
     @State private var confirm = false
@@ -118,9 +120,13 @@ struct ApprovalView: View {
                 PageBar(model: model, title: request.agent.name + " · " + request.tool)
                 Text(request.deadline, style: .timer).monospacedDigit().foregroundStyle(amber).frame(width: 54)
             }
-            Text(request.cwd).font(.caption).foregroundStyle(soft).textSelection(.enabled).padding(.bottom, 8)
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
+                    if !request.cwd.isEmpty {
+                        Text(verbatim: request.cwd).font(.callout).foregroundStyle(soft)
+                            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        Divider()
+                    }
                     if request.questions.isEmpty {
                         Text(verbatim: request.details).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
                     }
@@ -146,31 +152,37 @@ struct ApprovalView: View {
                                         Text(option.label)
                                         if let desc = option.description { Text(desc).font(.caption).foregroundStyle(soft) }
                                     }
-                                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                            }.accessibilityAddTraits(selected ? .isSelected : [])
+                                }.frame(maxWidth: .infinity, minHeight: 30, alignment: .leading).contentShape(Rectangle())
+                            }.buttonStyle(HighlightButtonStyle(selected: selected)).accessibilityAddTraits(selected ? .isSelected : [])
                         }
                         TextField("自定义回答", text: Binding(get: { custom[key] ?? "" }, set: { text in
                             if !text.isEmpty { answers[key] = nil }
                             custom[key] = text
                         }))
                     }
-                }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
-            }.background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 11))
+                }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            }.background { GroupSurface() }
             HStack(spacing: 16) {
-                Button("交回原应用") { model.respond(request.id, nil) }.foregroundStyle(soft)
+                Button { model.respond(request.id, nil) } label: {
+                    Text("交回原应用").foregroundStyle(soft)
+                        .padding(.horizontal, 8).frame(height: 32).contentShape(Rectangle())
+                }.buttonStyle(HighlightButtonStyle())
                 Spacer()
                 if request.questions.isEmpty {
-                    Button("拒绝") { model.respond(request.id, request.response(allow: false)) }.foregroundStyle(.red)
+                    Button { model.respond(request.id, request.response(allow: false)) } label: {
+                        Text("拒绝").foregroundStyle(palette.error)
+                            .padding(.horizontal, 12).frame(height: 32).contentShape(Rectangle())
+                    }.buttonStyle(HighlightButtonStyle())
                 }
                 Button {
                     if request.questions.isEmpty && !confirm { confirm = true }
                     else { model.respond(request.id, request.response(allow: true, answers: output)) }
                 } label: {
                     Text(request.questions.isEmpty ? (confirm ? "确认允许一次" : "允许一次") : "提交回答")
-                        .fontWeight(.semibold).foregroundStyle(.black).padding(.horizontal, 13).frame(height: 30)
-                        .background(confirm ? amber : model.prefs.theme.signal, in: Capsule())
+                        .fontWeight(.semibold)
+                        .panelAction(tint: confirm ? amber : palette.accent)
                 }.disabled(!request.hasAllAnswers(output))
-            }.frame(height: 56).padding(.horizontal, 6)
+            }.frame(height: 56)
         }
     }
 }
